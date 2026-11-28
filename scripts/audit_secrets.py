@@ -48,7 +48,27 @@ def run_audit():
         sample = str(matches)[0:80]
         print(f"  [FLAGGED] {path} -> {name}: {sample}")
 
-    return len(findings) == 0
+    # Also audit git commit history
+    history_findings = []
+    try:
+        import subprocess
+        log_diff = subprocess.check_output(["git", "log", "-p"], encoding="utf-8", errors="ignore")
+        for name, p in PATTERNS:
+            matches = p.findall(log_diff)
+            filtered = [
+                m for m in matches 
+                if not any(token in str(m).lower() for token in ["your_", "mock_", "placeholder", "test_", "<your", "example"])
+            ]
+            if filtered:
+                history_findings.append((name, len(filtered)))
+    except Exception as e:
+        print(f"Git history audit note: {e}")
+
+    print(f"Total Git history secret findings: {len(history_findings)}")
+    for name, count in history_findings:
+        print(f"  [FLAGGED IN HISTORY] {name} ({count} occurrence(s))")
+
+    return len(findings) == 0 and len(history_findings) == 0
 
 if __name__ == "__main__":
     success = run_audit()
