@@ -43,6 +43,18 @@ SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 
 
+def check_sqlite_integrity() -> bool:
+    """Run non-destructive SQLite PRAGMA quick_check (Phase 73)."""
+    if not is_sqlite:
+        return True
+    with engine.connect() as conn:
+        try:
+            row = conn.exec_driver_sql("PRAGMA quick_check").fetchone()
+            return bool(row and str(row[0]).lower() == "ok")
+        except Exception:
+            return False
+
+
 def get_db():
     """FastAPI dependency for yielding database sessions."""
     db = SessionLocal()

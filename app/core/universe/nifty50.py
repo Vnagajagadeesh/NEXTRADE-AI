@@ -28,7 +28,7 @@ NIFTY_50_STOCKS: List[Dict[str, str]] = [
     {"ticker": "TATASTEEL", "symbol": "TATASTEEL.NS", "name": "Tata Steel Ltd", "sector": "Metals & Mining", "market_cap_category": "Large Cap"},
     {"ticker": "NTPC", "symbol": "NTPC.NS", "name": "NTPC Ltd", "sector": "Utilities / Power", "market_cap_category": "Large Cap"},
     {"ticker": "POWERGRID", "symbol": "POWERGRID.NS", "name": "Power Grid Corporation of India", "sector": "Utilities / Power", "market_cap_category": "Large Cap"},
-    {"ticker": "TATAMOTORS", "symbol": "TATAMOTORS.NS", "name": "Tata Motors Ltd", "sector": "Automobile", "market_cap_category": "Large Cap"},
+    {"ticker": "M&M", "symbol": "M&M.NS", "name": "Mahindra & Mahindra Ltd", "sector": "Automobile", "market_cap_category": "Large Cap"},
     {"ticker": "ULTRACEMCO", "symbol": "ULTRACEMCO.NS", "name": "UltraTech Cement Ltd", "sector": "Materials / Cement", "market_cap_category": "Large Cap"},
     {"ticker": "ONGC", "symbol": "ONGC.NS", "name": "Oil & Natural Gas Corporation", "sector": "Energy / Oil & Gas", "market_cap_category": "Large Cap"},
     {"ticker": "WIPRO", "symbol": "WIPRO.NS", "name": "Wipro Ltd", "sector": "Information Technology", "market_cap_category": "Large Cap"},
@@ -91,3 +91,47 @@ def get_stock_by_symbol(symbol: str) -> Optional[Dict[str, str]]:
         if item["symbol"] == clean_sym or item["ticker"] == clean_sym or item["symbol"].startswith(clean_sym + "."):
             return item
     return None
+
+
+class NSEUniverseManager:
+    """Advanced NSE Equity Universe Manager (Phase 59)."""
+
+    DELISTED_OR_INVALID_YAHOO = frozenset({"TATAMOTORS.NS"})
+    UNSUPPORTED_PREFIXES = ("^", "BTC", "ETH", "NIFTY_FUT", "BANKNIFTY_FUT")
+
+    @classmethod
+    def validate_equity_symbol(cls, raw_symbol: str) -> Dict[str, Any]:
+        import re
+        if not raw_symbol or not isinstance(raw_symbol, str):
+            return {"is_valid": False, "symbol": "", "reason": "Empty symbol."}
+        clean = raw_symbol.strip().upper()
+        if any(clean.startswith(p) for p in cls.UNSUPPORTED_PREFIXES) or any(x in clean for x in ("CE", "PE", "FUT")):
+            if clean.endswith(("CE", "PE", "FUT")) or clean.startswith("^"):
+                return {"is_valid": False, "symbol": clean, "reason": "Unsupported derivative, index, or crypto instrument."}
+        if not clean.endswith(".NS"):
+            clean = f"{clean}.NS"
+        if clean in cls.DELISTED_OR_INVALID_YAHOO:
+            return {"is_valid": False, "symbol": clean, "reason": f"{clean} flagged as delisted/invalid on Yahoo Finance."}
+        if not re.match(r"^[A-Z0-9&-]{1,20}\.NS$", clean):
+            return {"is_valid": False, "symbol": clean, "reason": f"Invalid NSE equity format: {raw_symbol}"}
+        return {"is_valid": True, "symbol": clean, "reason": "Valid NSE equity symbol."}
+
+    @classmethod
+    def audit_universe(cls) -> Dict[str, Any]:
+        seen = set()
+        duplicates = []
+        valid_symbols = []
+        for s in NIFTY_50_STOCKS + CONFIGURABLE_SMALLCAP_WATCHLIST:
+            sym = s["symbol"]
+            if sym in seen:
+                duplicates.append(sym)
+            seen.add(sym)
+            if cls.validate_equity_symbol(sym)["is_valid"]:
+                valid_symbols.append(sym)
+        return {
+            "total_configured": len(NIFTY_50_STOCKS) + len(CONFIGURABLE_SMALLCAP_WATCHLIST),
+            "valid_equities": len(valid_symbols),
+            "duplicates": duplicates,
+            "delisted_excluded": sorted(cls.DELISTED_OR_INVALID_YAHOO),
+            "source": "NEXTRADE_CURATED_NSE_UNIVERSE",
+        }

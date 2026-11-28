@@ -52,6 +52,8 @@ class TelegramScheduler:
         """Return current time in Asia/Kolkata timezone."""
         return datetime.now(IST)
 
+    PRIORITY_LEVELS = ("CRITICAL", "HIGH", "NORMAL", "LOW", "INFORMATIONAL")
+
     async def broadcast(
         self,
         text: str,
@@ -60,8 +62,12 @@ class TelegramScheduler:
         context_key: str = "GLOBAL",
         is_critical: bool = False,
         cooldown_seconds: Optional[int] = None,
+        priority: str = "NORMAL",
     ) -> int:
-        """Broadcast message to all authorized Telegram chats with deduplication."""
+        """Broadcast message to all authorized Telegram chats with priority & deduplication."""
+        if priority not in self.PRIORITY_LEVELS:
+            priority = "NORMAL"
+        effective_critical = is_critical or (priority == "CRITICAL")
         authorized_chats = settings.authorized_telegram_chat_ids
         if not authorized_chats:
             logger.debug("No authorized Telegram chat IDs configured. Broadcast skipped.")
@@ -74,7 +80,7 @@ class TelegramScheduler:
                 symbol=symbol,
                 context_key=f"{chat_id}:{context_key}",
                 cooldown_seconds=cooldown_seconds,
-                is_critical=is_critical,
+                is_critical=effective_critical,
             ):
                 continue
 

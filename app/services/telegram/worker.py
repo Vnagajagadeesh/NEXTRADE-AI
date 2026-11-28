@@ -76,7 +76,7 @@ class TelegramWorker:
         """Return structured runtime & operational diagnostics without exposing secrets."""
         from app.core.research.stock_research import stock_research_engine
         from app.models.telegram import TelegramNotificationLog
-        from app.database import SessionLocal
+        from app.database import SessionLocal, check_sqlite_integrity
 
         failed_notifs = 0
         db = SessionLocal()
@@ -90,6 +90,7 @@ class TelegramWorker:
         return {
             "app_version": settings.APP_VERSION,
             "db_connected": self.check_db_health(),
+            "db_integrity_ok": check_sqlite_integrity(),
             "conflict_409_count": self.conflict_409_count,
             "consecutive_poll_errors": self.consecutive_poll_errors,
             "consecutive_scheduler_errors": self.consecutive_scheduler_errors,

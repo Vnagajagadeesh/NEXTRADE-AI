@@ -136,5 +136,21 @@ class ResearchHistoryTracker:
             "evaluated_observations": len(evaluated),
             "missing_outcome_observations": missing_outcomes,
             "by_classification": summary,
+            "by_provider": self._group_attribution(evaluated, "data_provider"),
+            "small_sample_warning": len(evaluated) < 30,
             "limitation_notice": "Research observation attribution only; excludes transaction costs, slippage, and live execution.",
+        }
+
+    @staticmethod
+    def _group_attribution(evaluated: List[Dict[str, Any]], field: str) -> Dict[str, Dict[str, Any]]:
+        grouped: Dict[str, List[float]] = {}
+        for r in evaluated:
+            grouped.setdefault(str(r.get(field, "UNKNOWN")), []).append(float(r["observed_change_pct"]))
+        return {
+            k: {
+                "count": len(vals),
+                "mean_change_pct": round(sum(vals) / len(vals), 2),
+                "positive_rate_pct": round((sum(1 for v in vals if v > 0) / len(vals)) * 100.0, 1),
+            }
+            for k, vals in grouped.items()
         }

@@ -33,8 +33,68 @@ NSE_HOLIDAYS_2026: Set[date] = {
 }
 
 # Continuous cash trading window: 09:15:00 to 15:30:00 IST
+PRE_OPEN_TIME = dt_time(9, 0, 0)
 MARKET_OPEN_TIME = dt_time(9, 15, 0)
 MARKET_CLOSE_TIME = dt_time(15, 30, 0)
+SPECIAL_SESSIONS_2026: Set[date] = {
+    date(2026, 11, 8),  # Diwali Muhurat Trading
+}
+
+
+def get_market_calendar_status(dt_override: Optional[datetime] = None) -> dict:
+    """Return structured NSE calendar status (Phase 56): PRE_MARKET, MARKET_OPEN, MARKET_CLOSED, SPECIAL_SESSION, HOLIDAY, or UNKNOWN."""
+    if dt_override is not None:
+        dt_utc = dt_override.replace(tzinfo=timezone.utc) if dt_override.tzinfo is None else dt_override
+        now_ist = dt_utc.astimezone(IST)
+    else:
+        now_ist = datetime.now(timezone.utc).astimezone(IST)
+
+    today = now_ist.date()
+    cur_t = now_ist.time()
+    calendar_outdated = today.year > 2026
+
+    # Approximate monthly expiry check (last Thursday of month)
+    next_week = today + timedelta(days=7)
+    is_monthly_expiry = (now_ist.weekday() == 3 and next_week.month != today.month)
+
+    if calendar_outdated:
+        status = "UNKNOWN"
+        reason = f"NSE holiday calendar is verified for 2026 only; {today.year} calendar requires update."
+        is_trading_day = now_ist.weekday() < 5
+    elif today in SPECIAL_SESSIONS_2026:
+        status = "SPECIAL_SESSION"
+        reason = f"{today.isoformat()} is a special NSE trading session (e.g. Muhurat)."
+        is_trading_day = True
+    elif now_ist.weekday() >= 5:
+        status = "MARKET_CLOSED"
+        reason = "Weekend (Saturday/Sunday)."
+        is_trading_day = False
+    elif today in NSE_HOLIDAYS_2026:
+        status = "HOLIDAY"
+        reason = f"{today.isoformat()} is an official NSE 2026 holiday."
+        is_trading_day = False
+    elif PRE_OPEN_TIME <= cur_t < MARKET_OPEN_TIME:
+        status = "PRE_MARKET"
+        reason = "NSE pre-open session (09:00–09:15 IST)."
+        is_trading_day = True
+    elif MARKET_OPEN_TIME <= cur_t <= MARKET_CLOSE_TIME:
+        status = "MARKET_OPEN"
+        reason = "NSE continuous cash session open (09:15–15:30 IST)."
+        is_trading_day = True
+    else:
+        status = "MARKET_CLOSED"
+        reason = "Outside continuous trading hours (09:15–15:30 IST)."
+        is_trading_day = True
+
+    return {
+        "status": status,
+        "is_trading_day": is_trading_day,
+        "is_monthly_expiry_day": is_monthly_expiry,
+        "calendar_year_covered": 2026,
+        "calendar_outdated": calendar_outdated,
+        "ist_timestamp": now_ist.isoformat(),
+        "reason": reason,
+    }
 
 
 def is_nse_market_open(dt_override: Optional[datetime] = None) -> Tuple[bool, str]:
