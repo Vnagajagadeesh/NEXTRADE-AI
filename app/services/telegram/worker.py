@@ -30,6 +30,10 @@ logging.basicConfig(
 )
 logger = logging.getLogger("telegram_worker")
 
+# SECURITY: Suppress httpx request logging which leaks the full bot token in URLs
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
+
 
 class TelegramWorker:
     """Standalone background worker orchestrating Telegram bot polling and automated scheduling."""

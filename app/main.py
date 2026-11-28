@@ -34,6 +34,10 @@ logging.basicConfig(
 )
 logger = logging.getLogger("nextrade_ai")
 
+# SECURITY: Suppress httpx/httpcore request logging which leaks the full bot token in API URLs
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
