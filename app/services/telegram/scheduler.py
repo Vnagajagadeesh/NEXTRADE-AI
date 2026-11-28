@@ -146,9 +146,12 @@ class TelegramScheduler:
             logger.warning("Stale/degraded market data detected. Suppressing opportunity alerts.")
             return 0
 
-        # 3. Scan opportunities
+        # 3. Scan opportunities (Never dispatch actionable BUY alerts on delayed/stale prices)
         opportunities = decision_engine.scan_universe()
-        buy_setups = [op for op in opportunities if op.get("decision") == "BUY"]
+        buy_setups = [
+            op for op in opportunities
+            if op.get("decision") == "BUY" and bool(op.get("is_live_price", False))
+        ]
         alerts_sent = 0
 
         for setup in buy_setups[:3]:  # Top 3 at most

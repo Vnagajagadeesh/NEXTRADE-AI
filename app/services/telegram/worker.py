@@ -65,14 +65,14 @@ class TelegramWorker:
         logger.info("Configured: %s", settings.is_telegram_configured())
         logger.info("Bot Token: %s", settings.masked_telegram_token())
         logger.info("Authorized Chat IDs: %d configured", len(settings.authorized_telegram_chat_ids))
-        logger.info("Enabled Setting: %s", settings.TELEGRAM_ENABLED)
+        logger.info("Notifications Enabled: %s", settings.is_notifications_enabled)
         logger.info("Safety Locks: LIVE_TRADING=%s, PAPER_TRADING=%s", settings.LIVE_TRADING_ENABLED, settings.PAPER_TRADING_ENABLED)
         logger.info("==================================================")
 
-        if not settings.TELEGRAM_ENABLED and not self.client.mock_mode:
+        if not settings.is_notifications_enabled and not self.client.mock_mode:
             logger.warning(
-                "TELEGRAM_ENABLED is False. Telegram worker will operate in passive listening/mock mode. "
-                "Set TELEGRAM_ENABLED=True in .env to enable active live message dispatch."
+                "Telegram notifications are disabled. Telegram worker will operate in passive listening/mock mode. "
+                "Set TELEGRAM_ENABLED=True in your environment to enable active live message dispatch."
             )
 
         # Launch concurrent tasks: Bot Polling + Scheduler Loop
