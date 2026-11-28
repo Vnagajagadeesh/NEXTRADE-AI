@@ -98,6 +98,7 @@ class TelegramWorker:
             "scheduler_last_slot": self.dedup.get_state("last_completed_slot"),
             "cache_entries": len(getattr(stock_research_engine, "_research_cache", {})),
             "failed_notifications_count": failed_notifs,
+            "memory_tracking_pid": __import__("os").getpid(),
             "notifications_enabled": settings.is_notifications_enabled,
         }
 

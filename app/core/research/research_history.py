@@ -45,12 +45,26 @@ class ResearchHistoryTracker:
         indicators: Optional[Dict[str, Any]] = None,
         observed_at_utc: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Append a chronological research observation (never a broker order)."""
+        """Append a chronological research observation, preventing same-day exact duplicates."""
         records = self._load()
+        ts = observed_at_utc or datetime.now(timezone.utc).isoformat()
+        day_str = ts[:10]
+        clean_sym = symbol.strip().upper()
+
+        # Duplicate prevention: same symbol + classification + day
+        for existing in records:
+            if (
+                existing.get("symbol") == clean_sym
+                and existing.get("classification") == classification
+                and str(existing.get("observed_at_utc", ""))[:10] == day_str
+            ):
+                return existing
+
         entry = {
             "record_type": "RESEARCH_OBSERVATION_ONLY",
-            "symbol": symbol.strip().upper(),
-            "observed_at_utc": observed_at_utc or datetime.now(timezone.utc).isoformat(),
+            "is_historical_record": True,
+            "symbol": clean_sym,
+            "observed_at_utc": ts,
             "classification": classification,
             "data_provider": data_provider,
             "data_classification": data_classification,
@@ -62,6 +76,15 @@ class ResearchHistoryTracker:
         records.append(entry)
         self._save(records)
         return entry
+
+    def prune_old_observations(self, keep_last_n: int = MAX_HISTORY_RECORDS) -> int:
+        """Safe retention cleanup retaining the most recent keep_last_n records."""
+        records = self._load()
+        if len(records) <= keep_last_n:
+            return 0
+        removed = len(records) - keep_last_n
+        self._save(records[-keep_last_n:])
+        return removed
 
     def get_history(self, symbol: Optional[str] = None) -> List[Dict[str, Any]]:
         """Return chronological research observations."""
