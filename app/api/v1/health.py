@@ -1,6 +1,6 @@
 """NEXTRADE AI - Health API Endpoint."""
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 
@@ -12,7 +12,7 @@ router = APIRouter(tags=["System Health"])
 
 
 @router.get("/health", response_model=HealthResponse)
-def get_health_status(db: Session = Depends(get_db)):
+def get_health_status(request: Request, db: Session = Depends(get_db)):
     """System health check endpoint verifying database connectivity and safety mode."""
     db_ok = False
     try:
@@ -21,6 +21,8 @@ def get_health_status(db: Session = Depends(get_db)):
     except Exception:
         db_ok = False
 
+    worker_active = getattr(request.app.state, "telegram_worker_active", False)
+
     return HealthResponse(
         status="healthy" if db_ok else "degraded",
         app_name=settings.APP_NAME,
@@ -28,4 +30,7 @@ def get_health_status(db: Session = Depends(get_db)):
         database_connected=db_ok,
         paper_trading_only=True,
         environment=settings.ENVIRONMENT,
+        telegram_configured=settings.is_telegram_configured(),
+        telegram_enabled=settings.is_notifications_enabled,
+        telegram_worker_active=worker_active,
     )

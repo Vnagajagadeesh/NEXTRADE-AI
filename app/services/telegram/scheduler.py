@@ -25,6 +25,7 @@ from app.core.research.decision_engine import decision_engine
 from app.core.research.stock_research import stock_research_engine
 from app.core.research.position_calculator import PositionSizingEngine
 from app.core.broker.groww_service import groww_service
+from app.core.broker.market_hours import NSE_HOLIDAYS_2026, is_nse_market_open
 
 logger = logging.getLogger(__name__)
 
@@ -208,29 +209,46 @@ class TelegramScheduler:
     async def check_and_run_schedule(self) -> Optional[str]:
         """Check current IST time and trigger corresponding schedule slot if due."""
         now = self.get_current_ist_time()
-        # Monday to Friday only for NSE market sessions
-        is_weekday = now.weekday() < 5
+        today = now.date()
         today_str = now.strftime("%Y-%m-%d")
         cur_time = now.time()
+
+        # Check for weekends (Saturday=5, Sunday=6) and official NSE holidays
+        is_weekday = now.weekday() < 5
+        is_holiday = today in NSE_HOLIDAYS_2026
+        is_trading_day = is_weekday and not is_holiday
 
         # Slot 1: 08:45 AM - 09:00 AM (Pre-Market)
         if dt_time(8, 45) <= cur_time < dt_time(9, 0):
             slot = f"PRE_MARKET_{today_str}"
             if slot not in self._completed_daily_slots:
-                await self.run_pre_market_report()
+                if is_holiday:
+                    text = (
+                        f"🏖️ <b>NSE EXCHANGE HOLIDAY NOTICE ({today_str})</b>\n\n"
+                        f"The National Stock Exchange of India (NSE) Cash market is closed today for an official trading holiday.\n"
+                        f"Continuous trading sessions and opportunity alerts are suspended until the next regular trading day."
+                    )
+                    await self.broadcast(
+                        text=text,
+                        notification_type="HOLIDAY",
+                        context_key=f"holiday_{today_str}",
+                        cooldown_seconds=86400,
+                    )
+                elif is_weekday:
+                    await self.run_pre_market_report()
                 self._completed_daily_slots.add(slot)
-                return "PRE_MARKET"
+                return "HOLIDAY" if is_holiday else ("PRE_MARKET" if is_weekday else None)
 
-        # Slot 2: 09:20 AM - 09:35 AM (Opening Assessment)
-        elif is_weekday and dt_time(9, 20) <= cur_time < dt_time(9, 35):
+        # Slot 2: 09:20 AM - 09:35 AM (Opening Assessment - Trading days only)
+        elif is_trading_day and dt_time(9, 20) <= cur_time < dt_time(9, 35):
             slot = f"OPENING_{today_str}"
             if slot not in self._completed_daily_slots:
                 await self.run_opening_assessment()
                 self._completed_daily_slots.add(slot)
                 return "OPENING"
 
-        # Slot 3: Market Hours (09:35 AM - 03:25 PM)
-        elif is_weekday and dt_time(9, 35) <= cur_time < dt_time(15, 25):
+        # Slot 3: Market Hours (09:35 AM - 03:25 PM - Trading days only)
+        elif is_trading_day and dt_time(9, 35) <= cur_time < dt_time(15, 25):
             # Run opportunity scan periodically
             slot = f"MARKET_SCAN_{today_str}_{cur_time.hour}_{cur_time.minute // 30}"
             if slot not in self._completed_daily_slots:
@@ -238,16 +256,16 @@ class TelegramScheduler:
                 self._completed_daily_slots.add(slot)
                 return "MARKET_SCAN"
 
-        # Slot 4: 03:35 PM - 03:55 PM (Closing Report)
-        elif is_weekday and dt_time(15, 35) <= cur_time < dt_time(15, 55):
+        # Slot 4: 03:35 PM - 03:55 PM (Closing Report - Trading days only)
+        elif is_trading_day and dt_time(15, 35) <= cur_time < dt_time(15, 55):
             slot = f"CLOSING_{today_str}"
             if slot not in self._completed_daily_slots:
                 await self.run_market_closing_report()
                 self._completed_daily_slots.add(slot)
                 return "CLOSING"
 
-        # Slot 5: 06:00 PM - 06:30 PM (Evening Research Summary)
-        elif dt_time(18, 0) <= cur_time < dt_time(18, 30):
+        # Slot 5: 06:00 PM - 06:30 PM (Evening Research Summary - Trading days only)
+        elif is_trading_day and dt_time(18, 0) <= cur_time < dt_time(18, 30):
             slot = f"EVENING_{today_str}"
             if slot not in self._completed_daily_slots:
                 await self.run_evening_research_summary()

@@ -37,14 +37,42 @@ logger = logging.getLogger("nextrade_ai")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Lifecycle events: initialize database on startup."""
+    """Lifecycle events: initialize database on startup and optionally spawn Telegram worker."""
     logger.info("Initializing NEXTRADE AI database schema...")
     init_db()
     logger.info("Database schema initialized successfully.")
     logger.info(
         f"NEXTRADE AI started. MODE: REAL TRADING READINESS. Live Trading: {settings.LIVE_TRADING_ENABLED}"
     )
+
+    worker_task = None
+    worker_instance = None
+    app.state.telegram_worker_active = False
+
+    if getattr(settings, "RUN_TELEGRAM_WORKER", False):
+        try:
+            from app.services.telegram.worker import TelegramWorker
+            logger.info("Spawning embedded TelegramWorker from FastAPI lifespan...")
+            worker_instance = TelegramWorker()
+            worker_task = asyncio.create_task(worker_instance.run())
+            app.state.telegram_worker_active = True
+            logger.info("Embedded TelegramWorker successfully launched in background.")
+        except Exception as e:
+            logger.error(f"Failed to start embedded TelegramWorker: {e}", exc_info=True)
+
     yield
+
+    if worker_instance and worker_task:
+        logger.info("Stopping embedded TelegramWorker...")
+        worker_instance.stop()
+        try:
+            await asyncio.wait_for(worker_task, timeout=10.0)
+        except asyncio.TimeoutError:
+            worker_task.cancel()
+        except Exception as e:
+            logger.warning(f"Error during worker shutdown: {e}")
+        app.state.telegram_worker_active = False
+
     logger.info("Shutting down NEXTRADE AI server.")
 
 

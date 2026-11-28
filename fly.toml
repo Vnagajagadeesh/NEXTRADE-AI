@@ -1,0 +1,37 @@
+# Fly.io deployment manifest for NEXTRADE AI
+app = "nextrade-ai"
+primary_region = "bom"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  LIVE_TRADING_ENABLED = "False"
+  PAPER_TRADING_ENABLED = "False"
+  DATABASE_URL = "sqlite:////app/data/paper_trading.db"
+  TELEGRAM_ENABLED = "True"
+  RUN_TELEGRAM_WORKER = "True"
+  PORT = "8000"
+
+[mounts]
+  source = "nextrade_data"
+  destination = "/app/data"
+
+[http_service]
+  internal_port = 8000
+  force_https = true
+  auto_stop_machines = false
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [http_service.concurrency]
+    type = "requests"
+    soft_limit = 200
+    hard_limit = 250
+
+  [[http_service.checks]]
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "10s"
+    method = "GET"
+    path = "/api/v1/health"

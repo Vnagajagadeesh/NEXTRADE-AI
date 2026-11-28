@@ -64,6 +64,7 @@ class Settings(BaseSettings):
     TELEGRAM_NOTIFICATIONS_ENABLED: Optional[bool] = None
     TELEGRAM_WEBHOOK_URL: Optional[str] = None
     TELEGRAM_WEBHOOK_SECRET: Optional[str] = None
+    RUN_TELEGRAM_WORKER: bool = False  # When True, FastAPI lifespan runs background Telegram worker
 
     @property
     def is_notifications_enabled(self) -> bool:

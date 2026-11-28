@@ -1,0 +1,51 @@
+services:
+  # Background Worker: 24/7 Telegram AI Assistant & Scheduler
+  - type: worker
+    name: nextrade-telegram-worker
+    runtime: python
+    region: singapore
+    plan: starter
+    buildCommand: pip install --upgrade pip && pip install -r requirements.txt
+    startCommand: python -m app.services.telegram.worker
+    disk:
+      name: nextrade-data
+      mountPath: /app/data
+      sizeGB: 1
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.13.0
+      - key: DATABASE_URL
+        value: sqlite:////app/data/paper_trading.db
+      - key: LIVE_TRADING_ENABLED
+        value: "False"
+      - key: PAPER_TRADING_ENABLED
+        value: "False"
+      - key: TELEGRAM_ENABLED
+        value: "True"
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_CHAT_ID
+        sync: false
+      - key: GROWW_API_KEY
+        sync: false
+      - key: GROWW_API_SECRET
+        sync: false
+
+  # Web Service: Health Monitoring & REST API (Optional)
+  - type: web
+    name: nextrade-api
+    runtime: python
+    region: singapore
+    plan: free
+    buildCommand: pip install --upgrade pip && pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.13.0
+      - key: LIVE_TRADING_ENABLED
+        value: "False"
+      - key: PAPER_TRADING_ENABLED
+        value: "False"
+      - key: RUN_TELEGRAM_WORKER
+        value: "False"

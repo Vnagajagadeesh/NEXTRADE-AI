@@ -14,3 +14,6 @@ class HealthResponse(BaseModel):
     database_connected: bool = Field(..., description="Database connectivity status")
     paper_trading_only: bool = Field(True, description="Strict paper trading safety mode indicator")
     environment: str = Field("development", description="Current operating environment")
+    telegram_configured: bool = Field(False, description="Whether Telegram bot credentials are set")
+    telegram_enabled: bool = Field(False, description="Whether Telegram notifications/alerts are enabled")
+    telegram_worker_active: bool = Field(False, description="Whether Telegram background worker is running")
