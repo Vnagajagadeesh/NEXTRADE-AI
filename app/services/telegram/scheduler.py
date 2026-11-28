@@ -235,15 +235,24 @@ class TelegramScheduler:
         )
 
     async def run_evening_research_summary(self) -> int:
-        """06:00 PM IST: Fundamental, news, and research summary."""
+        """06:00 PM IST: Fundamental, sector, event, and research summary."""
         logger.info("Executing Evening Research Summary broadcast.")
         intel = market_intelligence_engine.get_market_intelligence()
         opportunities = decision_engine.scan_universe()
         top_qual = sorted(opportunities, key=lambda x: x.get("composite_score", 0.0), reverse=True)
 
+        sectors = intel.get("sector_rankings") or []
+        sec_lines = [
+            f"• {s['sector']}: <b>{s['strength']}</b> ({s['average_return_20d']:+.2f}%)"
+            for s in sectors[:3]
+            if s.get("average_return_20d") is not None
+        ]
+        sec_block = ("\n\n🏭 <b>Sector Leaders (20d):</b>\n" + "\n".join(sec_lines)) if sec_lines else ""
+
         text = (
             "🌆 <b>EVENING QUANTITATIVE RESEARCH SUMMARY (06:00 PM IST)</b>\n"
             + TelegramFormatter.format_top_stocks(top_qual, market_regime=intel.get("regime", "UNKNOWN"))
+            + sec_block
         )
         today_key = self.get_current_ist_time().strftime("%Y-%m-%d")
         return await self.broadcast(

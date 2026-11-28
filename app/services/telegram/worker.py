@@ -73,14 +73,31 @@ class TelegramWorker:
             db.close()
 
     def get_runtime_health(self) -> dict:
-        """Return structured runtime health metrics without exposing secrets."""
+        """Return structured runtime & operational diagnostics without exposing secrets."""
+        from app.core.research.stock_research import stock_research_engine
+        from app.models.telegram import TelegramNotificationLog
+        from app.database import SessionLocal
+
+        failed_notifs = 0
+        db = SessionLocal()
+        try:
+            failed_notifs = db.query(TelegramNotificationLog).filter(TelegramNotificationLog.status == "FAILED").count()
+        except Exception:
+            failed_notifs = -1
+        finally:
+            db.close()
+
         return {
+            "app_version": settings.APP_VERSION,
             "db_connected": self.check_db_health(),
             "conflict_409_count": self.conflict_409_count,
             "consecutive_poll_errors": self.consecutive_poll_errors,
             "consecutive_scheduler_errors": self.consecutive_scheduler_errors,
             "last_poll_ok_utc": self.last_poll_ok_utc,
             "last_scheduler_ok_utc": self.last_scheduler_ok_utc,
+            "scheduler_last_slot": self.dedup.get_state("last_completed_slot"),
+            "cache_entries": len(getattr(stock_research_engine, "_research_cache", {})),
+            "failed_notifications_count": failed_notifs,
             "notifications_enabled": settings.is_notifications_enabled,
         }
 

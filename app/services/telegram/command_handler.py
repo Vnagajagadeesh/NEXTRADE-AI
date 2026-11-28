@@ -399,6 +399,7 @@ class TelegramCommandHandler:
             "funds_status": funds_status,
             "live_trading_enabled": settings.LIVE_TRADING_ENABLED,
             "paper_trading_enabled": settings.PAPER_TRADING_ENABLED,
+            "app_version": settings.APP_VERSION,
         }
         return TelegramFormatter.format_system_status(status_info)
 

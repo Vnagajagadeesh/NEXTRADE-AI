@@ -681,6 +681,7 @@ class TelegramFormatter:
             f"• <b>Groww Authentication:</b> {'🟢 AUTHENTICATED' if broker_auth else '⚪ NOT AUTHENTICATED'}\n"
             f"• <b>Groww Funds Verification:</b> {'🟢 VERIFIED' if funds_verified else f'⚪ {escape_html(funds_status)}'}\n"
             f"• <b>Broker Access Mode:</b> 🔒 READ-ONLY (LIVE=False, PAPER=False)\n"
+            f"• <b>App Version:</b> {escape_html(status_info.get('app_version', '1.0.0'))}\n"
             f"• <b>Server Time:</b> {now_utc}\n\n"
             f"<i>{summary_note}</i>"
         )

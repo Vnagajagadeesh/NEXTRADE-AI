@@ -1,0 +1,117 @@
+"""NEXTRADE AI - Research History & Performance Attribution Tracker (Phase 43).
+
+Tracks chronological research observations (strictly separate from broker order history):
+- Records symbol, timestamp, research classification, provider, data class, and reference price
+- Updates subsequent observed price outcomes without look-ahead bias
+- Reports classification attribution and sample/missing-data limitations
+"""
+
+from datetime import datetime, timezone
+import json
+from typing import Any, Dict, List, Optional
+
+from app.services.telegram.deduplicator import NotificationDeduplicator
+
+RESEARCH_HISTORY_KEY = "research_observation_history"
+MAX_HISTORY_RECORDS = 200
+
+
+class ResearchHistoryTracker:
+    """Chronological research observation ledger backed by TelegramBotState."""
+
+    def __init__(self, deduplicator: Optional[NotificationDeduplicator] = None):
+        self.dedup = deduplicator or NotificationDeduplicator()
+
+    def _load(self) -> List[Dict[str, Any]]:
+        raw = self.dedup.get_state(RESEARCH_HISTORY_KEY)
+        if not raw:
+            return []
+        try:
+            data = json.loads(raw)
+            return data if isinstance(data, list) else []
+        except Exception:
+            return []
+
+    def _save(self, records: List[Dict[str, Any]]) -> bool:
+        return self.dedup.set_state(RESEARCH_HISTORY_KEY, json.dumps(records[-MAX_HISTORY_RECORDS:]))
+
+    def record_observation(
+        self,
+        symbol: str,
+        classification: str,
+        data_provider: str,
+        data_classification: str,
+        reference_price: Optional[float],
+        indicators: Optional[Dict[str, Any]] = None,
+        observed_at_utc: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Append a chronological research observation (never a broker order)."""
+        records = self._load()
+        entry = {
+            "record_type": "RESEARCH_OBSERVATION_ONLY",
+            "symbol": symbol.strip().upper(),
+            "observed_at_utc": observed_at_utc or datetime.now(timezone.utc).isoformat(),
+            "classification": classification,
+            "data_provider": data_provider,
+            "data_classification": data_classification,
+            "reference_price": float(reference_price) if (reference_price is not None and reference_price > 0) else None,
+            "indicators": indicators or {},
+            "subsequent_price": None,
+            "observed_change_pct": None,
+        }
+        records.append(entry)
+        self._save(records)
+        return entry
+
+    def get_history(self, symbol: Optional[str] = None) -> List[Dict[str, Any]]:
+        """Return chronological research observations."""
+        records = self._load()
+        if symbol:
+            clean = symbol.strip().upper()
+            return [r for r in records if r.get("symbol") == clean]
+        return records
+
+    def update_subsequent_price(self, symbol: str, subsequent_price: float) -> int:
+        """Update open observations with a subsequent verified price (no look-ahead)."""
+        if subsequent_price is None or subsequent_price <= 0:
+            return 0
+        clean = symbol.strip().upper()
+        records = self._load()
+        updated = 0
+        for rec in records:
+            if rec.get("symbol") == clean and rec.get("subsequent_price") is None:
+                ref = rec.get("reference_price")
+                if ref and ref > 0:
+                    rec["subsequent_price"] = round(float(subsequent_price), 2)
+                    rec["observed_change_pct"] = round(((float(subsequent_price) - ref) / ref) * 100.0, 2)
+                    updated += 1
+        if updated:
+            self._save(records)
+        return updated
+
+    def evaluate_attribution(self) -> Dict[str, Any]:
+        """Summarize observed classification attribution with explicit limitation disclosures."""
+        records = self._load()
+        evaluated = [r for r in records if r.get("observed_change_pct") is not None]
+        missing_outcomes = len(records) - len(evaluated)
+
+        by_class: Dict[str, List[float]] = {}
+        for r in evaluated:
+            by_class.setdefault(r.get("classification", "UNKNOWN"), []).append(float(r["observed_change_pct"]))
+
+        summary = {
+            cls_name: {
+                "count": len(vals),
+                "mean_change_pct": round(sum(vals) / len(vals), 2),
+                "positive_rate_pct": round((sum(1 for v in vals if v > 0) / len(vals)) * 100.0, 1),
+            }
+            for cls_name, vals in by_class.items()
+        }
+
+        return {
+            "total_observations": len(records),
+            "evaluated_observations": len(evaluated),
+            "missing_outcome_observations": missing_outcomes,
+            "by_classification": summary,
+            "limitation_notice": "Research observation attribution only; excludes transaction costs, slippage, and live execution.",
+        }
