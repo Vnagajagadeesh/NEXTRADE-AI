@@ -839,6 +839,7 @@ def test_assisted_manual_funds_check_rejection(order_service):
 
 def test_assisted_manual_ticket_generation_and_copyable_summary(order_service):
     """Verify manual ticket creation generates structured copyable plain text summary."""
+    from unittest.mock import patch
     from app.core.broker.persistent_order_store import persistent_order_store
     persistent_order_store.clear_for_testing()
 
@@ -853,7 +854,8 @@ def test_assisted_manual_ticket_generation_and_copyable_summary(order_service):
         available_cash_balance=300.00,
         user_notes="Assisted ticket test",
     )
-    ticket_resp = order_service.create_manual_ticket(ticket_req)
+    with patch("app.core.broker.groww_service.groww_service.get_available_margin", return_value={"status": "SUCCESS", "success": True, "clear_cash": 300.00, "available_cash": 300.00}):
+        ticket_resp = order_service.create_manual_ticket(ticket_req)
 
     assert ticket_resp.success is True
     assert ticket_resp.status == "MANUAL_TICKET_GENERATED"
@@ -878,6 +880,7 @@ def test_assisted_manual_ticket_generation_and_copyable_summary(order_service):
 
 def test_assisted_manual_ticket_blocked_when_debit_exceeds_available_cash_no_buy_instructions(order_service):
     """When estimated debit exceeds available cash, ticket must be NON-EXECUTABLE with no actionable BUY steps."""
+    from unittest.mock import patch
     from app.core.broker.persistent_order_store import persistent_order_store
     persistent_order_store.clear_for_testing()
 
@@ -892,7 +895,8 @@ def test_assisted_manual_ticket_blocked_when_debit_exceeds_available_cash_no_buy
         ),
         available_cash_balance=115.00,
     )
-    ticket_resp = order_service.create_manual_ticket(ticket_req)
+    with patch("app.core.broker.groww_service.groww_service.get_available_margin", return_value={"status": "SUCCESS", "success": True, "clear_cash": 115.00, "available_cash": 115.00}):
+        ticket_resp = order_service.create_manual_ticket(ticket_req)
 
     # 1. Ticket must be rejected as NON-EXECUTABLE
     assert ticket_resp.success is False
@@ -972,7 +976,8 @@ def test_assisted_manual_reconciliation_workflow(order_service):
         order_reference_id="TICKET_RECON_TEST_001",
         available_cash_balance=250.00,
     )
-    t_resp = order_service.create_manual_ticket(ticket_req)
+    with patch("app.core.broker.groww_service.groww_service.get_available_margin", return_value={"status": "SUCCESS", "success": True, "clear_cash": 250.00, "available_cash": 250.00}):
+        t_resp = order_service.create_manual_ticket(ticket_req)
     assert t_resp.success is True
 
     # 2. Attempt reconciliation without user verification -> Rejected
@@ -1033,6 +1038,7 @@ def test_assisted_manual_reconciliation_workflow(order_service):
 
 def test_assisted_manual_dashboard_client_integration():
     """Verify DashboardClient methods support assisted ticket generation and reconciliation."""
+    from unittest.mock import patch
     from app.core.broker.persistent_order_store import persistent_order_store
     persistent_order_store.clear_for_testing()
 
@@ -1047,7 +1053,8 @@ def test_assisted_manual_dashboard_client_integration():
         "order_reference_id": "TICKET_CLIENT_TEST_001",
         "available_cash_balance": 300.0,
     }
-    t_resp = DashboardClient.create_groww_manual_ticket(ticket_req)
+    with patch("app.core.broker.groww_service.groww_service.get_available_margin", return_value={"status": "SUCCESS", "success": True, "clear_cash": 300.0, "available_cash": 300.0}):
+        t_resp = DashboardClient.create_groww_manual_ticket(ticket_req)
     assert t_resp["success"] is True
     assert t_resp["order_reference_id"] == "TICKET_CLIENT_TEST_001"
     assert t_resp["status"] == "MANUAL_TICKET_GENERATED"

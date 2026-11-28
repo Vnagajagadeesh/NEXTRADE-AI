@@ -1134,9 +1134,17 @@ def test_task8_valid_evidence_for_wrong_trading_date_rejected():
     assert any("Finalization evidence date mismatch" in r for r in res["rejection_reasons"])
 
 
+def _recent_trading_date() -> date:
+    """Return the most recent weekday <= today so EOD freshness checks are deterministic."""
+    d = date.today()
+    while d.weekday() >= 5:
+        d -= datetime.timedelta(days=1)
+    return d
+
+
 def test_task8_valid_evidence_for_requested_date_passes():
     """7. Valid evidence for requested date passes."""
-    test_date = date(2026, 11, 20)
+    test_date = _recent_trading_date()
 
     class ValidEvidenceProvider:
         is_eod_finalized = True
@@ -1257,7 +1265,7 @@ def test_task8_one_symbol_missing_evidence_among_several_rejected():
 
 def test_task8_all_symbols_with_valid_evidence_passes():
     """10. All symbols with valid evidence pass."""
-    test_date = date(2026, 11, 20)
+    test_date = _recent_trading_date()
 
     class AllSymbolsValidProvider:
         is_eod_finalized = True
@@ -1626,7 +1634,7 @@ def test_task10_adversarial_unconfigured_production_verifier_rejects_all_evidenc
 
 def test_task10_adversarial_only_genuinely_configured_verifier_can_approve():
     """14. Only a genuinely configured verifier with successful authenticity, finality and linkage approves."""
-    test_date = date(2026, 11, 20)
+    test_date = _recent_trading_date()
     verifier = ConfiguredTestVerifier()
 
     # Vendor Close from _make_daily_ohlcv is 106.0

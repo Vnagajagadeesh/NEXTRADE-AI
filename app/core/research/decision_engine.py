@@ -249,8 +249,13 @@ class DecisionEngine:
                 decision_reason = f"WAIT: Current structure does not offer an asymmetric risk/reward entry at ₹{current_price:,.2f}."
 
         # Setup categorization: Actionable vs Research Candidate
-        # Delayed prices or >₹500 share prices are NEVER actionable BUY setups under ₹500 first-trade cap
-        affordable_under_500 = (current_price <= 498.0)
+        # Delayed prices or 1-share total debit > ₹500 cap (incl. statutory charges) are NEVER actionable BUY setups
+        from decimal import Decimal
+        from app.core.research.position_calculator import PositionSizingEngine, MAX_CAPITAL_CAP_INR
+
+        price_d = Decimal(str(current_price))
+        min_charges = PositionSizingEngine._compute_statutory_charges(price_d, is_buy=True)["total_charges"]
+        affordable_under_500 = (price_d + min_charges) <= MAX_CAPITAL_CAP_INR
         is_actionable = bool(
             is_live
             and (

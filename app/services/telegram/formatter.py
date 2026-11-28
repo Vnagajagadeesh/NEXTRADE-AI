@@ -212,9 +212,16 @@ class TelegramFormatter:
                 cmp_str = f"₹{cmp:,.2f}"
                 rr = opp.get("risk_reward_ratio")
                 rr_str = f"{rr:.2f}" if (rr is not None and rr > 0) else "N/A"
+                from decimal import Decimal
+                from app.core.research.position_calculator import PositionSizingEngine, MAX_CAPITAL_CAP_INR
+
+                price_d = Decimal(str(cmp))
+                min_debit = price_d + PositionSizingEngine._compute_statutory_charges(price_d, is_buy=True)["total_charges"]
+                exceeds_500_cap = min_debit > MAX_CAPITAL_CAP_INR
+
                 if decision == "BUY" and not is_live:
                     badge = "🔬 RESEARCH ONLY (DELAYED)"
-                elif decision == "BUY" and cmp > 498.0:
+                elif decision == "BUY" and exceeds_500_cap:
                     badge = "⚪ WAIT (EXCEEDS ₹500 CAP)"
                 elif decision == "BUY":
                     badge = "🟢 BUY"
