@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 SECTOR_PROXIES = {
     "Financial Services": ["HDFCBANK.NS", "ICICIBANK.NS", "SBIN.NS", "KOTAKBANK.NS", "AXISBANK.NS"],
     "Information Technology": ["TCS.NS", "INFY.NS", "HCLTECH.NS", "WIPRO.NS", "TECHM.NS"],
-    "Automobile": ["TATAMOTORS.NS", "MARUTI.NS", "BAJAJ-AUTO.NS", "EICHERMOT.NS", "HEROMOTOCO.NS"],
+    "Automobile": ["MARUTI.NS", "BAJAJ-AUTO.NS", "EICHERMOT.NS", "HEROMOTOCO.NS", "M&M.NS"],
     "Healthcare / Pharma": ["SUNPHARMA.NS", "CIPLA.NS", "DRREDDY.NS", "DIVISLAB.NS", "APOLLOHOSP.NS"],
     "Consumer Goods / FMCG": ["ITC.NS", "HINDUNILVR.NS", "NESTLEIND.NS", "BRITANNIA.NS", "TATACONSUM.NS"],
     "Metals & Mining": ["TATASTEEL.NS", "JSWSTEEL.NS", "HINDALCO.NS", "COALINDIA.NS"],
@@ -135,8 +135,9 @@ class MarketIntelligenceEngine:
         r2 = round(pivot + (high_p - low_p), 2)
         s2 = round(pivot - (high_p - low_p), 2)
 
-        # 3. Market Breadth & Sector Rankings
-        breadth, sector_rankings = self._compute_breadth_and_sectors(universe_dfs, provider)
+        # 3. Market Breadth & Sector Rankings (with relative strength vs NIFTY 50)
+        nifty_ret_20d = float(((current_price - float(bench_close.iloc[-20])) / float(bench_close.iloc[-20])) * 100) if len(bench_close) >= 20 and float(bench_close.iloc[-20]) > 0 else 0.0
+        breadth, sector_rankings = self._compute_breadth_and_sectors(universe_dfs, provider, benchmark_ret_20d=nifty_ret_20d)
 
         # Volatility & Volume Interpretation
         volatility_status = "HIGH" if atr_pct > 1.8 else ("LOW" if atr_pct < 0.8 else "NORMAL")
@@ -234,6 +235,7 @@ class MarketIntelligenceEngine:
         self,
         universe_dfs: Optional[Dict[str, pd.DataFrame]],
         provider: Any,
+        benchmark_ret_20d: float = 0.0,
     ) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
         """Compute breadth (% stocks above key EMAs) and rank sectors by relative strength."""
         nifty_stocks = get_nifty50_symbols()
@@ -316,28 +318,46 @@ class MarketIntelligenceEngine:
                 "universe_sample_size": 0,
             }
 
-        # Sector Relative Strength Ranking
+        # Sector Relative Strength Ranking (Strong / Improving / Neutral / Weakening / Weak / Insufficient Data)
         sector_scores = []
         for sector_name, proxy_syms in SECTOR_PROXIES.items():
-            rets = [stock_returns[s] for s in proxy_syms if s in stock_returns]
-            if rets:
+            sym_rets = [(s.replace(".NS", ""), stock_returns[s]) for s in proxy_syms if s in stock_returns]
+            if sym_rets:
+                rets = [r for _, r in sym_rets]
                 avg_ret = float(np.mean(rets))
-                strength = "STRONG" if avg_ret > 3.0 else ("WEAK" if avg_ret < -3.0 else "NEUTRAL")
+                rel_vs_nifty = round(avg_ret - benchmark_ret_20d, 2)
+                if avg_ret >= 3.0 and rel_vs_nifty >= 0:
+                    strength = "Strong"
+                elif avg_ret > 0.5 or rel_vs_nifty >= 1.5:
+                    strength = "Improving"
+                elif avg_ret <= -3.0 and rel_vs_nifty <= 0:
+                    strength = "Weak"
+                elif avg_ret < -0.5 or rel_vs_nifty <= -1.5:
+                    strength = "Weakening"
+                else:
+                    strength = "Neutral"
+                sym_rets_sorted = sorted(sym_rets, key=lambda x: x[1], reverse=True)
                 sector_scores.append({
                     "sector": sector_name,
                     "average_return_20d": round(avg_ret, 2),
+                    "relative_strength_vs_nifty": rel_vs_nifty,
                     "strength": strength,
+                    "leading_stock": sym_rets_sorted[0][0],
+                    "weakest_stock": sym_rets_sorted[-1][0],
                     "sample_stocks_evaluated": len(rets),
                 })
             else:
                 sector_scores.append({
                     "sector": sector_name,
-                    "average_return_20d": 0.0,
-                    "strength": "NEUTRAL",
+                    "average_return_20d": None,
+                    "relative_strength_vs_nifty": None,
+                    "strength": "Insufficient Data",
+                    "leading_stock": None,
+                    "weakest_stock": None,
                     "sample_stocks_evaluated": 0,
                 })
 
-        sector_scores.sort(key=lambda x: x["average_return_20d"], reverse=True)
+        sector_scores.sort(key=lambda x: x["average_return_20d"] if x["average_return_20d"] is not None else -9999.0, reverse=True)
         return breadth, sector_scores
 
 

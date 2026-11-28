@@ -107,6 +107,8 @@ class TelegramFormatter:
         rsi = intel.get("rsi_14")
         rsi_str = f"{rsi:.1f}" if rsi is not None else "N/A"
         atr_pct = intel.get("atr_percent")
+        if atr_pct is None:
+            atr_pct = intel.get("atr_pct")
         atr_str = f"{atr_pct:.2f}%" if atr_pct is not None else "N/A"
 
         ema_20 = intel.get("ema_20")
@@ -243,13 +245,18 @@ class TelegramFormatter:
         return "\n".join(lines)
 
     @staticmethod
-    def format_stock_research(symbol: str, res: Dict[str, Any]) -> str:
-        """Format /analyse SYMBOL research report."""
-        if res.get("status") == "INSUFFICIENT_DATA":
+    def format_stock_research(
+        symbol: str,
+        res: Dict[str, Any],
+        explanation: Optional[Dict[str, Any]] = None,
+    ) -> str:
+        """Format /analyse SYMBOL research report with explainable evidence and risks."""
+        if res.get("status") in ("INSUFFICIENT_DATA", "DATA_UNAVAILABLE"):
             return (
                 f"⚠️ <b>RESEARCH REPORT: {escape_html(symbol)}</b>\n\n"
-                f"Could not retrieve complete market data for symbol <code>{escape_html(symbol)}</code>.\n"
-                "Please verify that this is a valid NSE-listed stock symbol."
+                f"<b>Conclusion:</b> ⚪ <b>INSUFFICIENT DATA</b>\n"
+                f"Could not retrieve verified market data for <code>{escape_html(symbol)}</code>.\n"
+                "<i>No conclusions or trade setups can be generated without fresh, valid NSE data.</i>"
             )
 
         comp = res.get("company_name", symbol)
@@ -261,16 +268,18 @@ class TelegramFormatter:
         chg = res.get("change_percent", 0.0)
         chg_sign = "+" if chg >= 0 else ""
 
-        # Scores
-        comp_score = res.get("composite_score", 0.0)
-        tech_score = res.get("technical_score", 0.0)
-        fund_score = res.get("fundamental_score", 0.0)
+        # Technicals & Fundamentals (support both nested StockResearchEngine schema and legacy flat schema)
+        tech = res.get("technical_analysis") or res.get("technicals") or {}
+        fund = res.get("fundamental_analysis") or res.get("fundamentals") or {}
+        news_obj = res.get("news_and_events") or {}
 
-        # Technicals
-        tech = res.get("technicals", {})
+        comp_score = res.get("composite_score", 0.0)
+        tech_score = res.get("technical_score") if res.get("technical_score") is not None else tech.get("technical_score", 0.0)
+        fund_score = res.get("fundamental_score") if res.get("fundamental_score") is not None else fund.get("fundamental_score", 0.0)
+
         rsi = tech.get("rsi_14")
         rsi_str = f"{rsi:.1f}" if rsi is not None else "N/A"
-        trend = tech.get("trend_status", "UNKNOWN")
+        trend = tech.get("trend") or tech.get("trend_status") or "UNKNOWN"
         ema_20 = tech.get("ema_20")
         ema_50 = tech.get("ema_50")
         ema_200 = tech.get("ema_200")
@@ -278,40 +287,59 @@ class TelegramFormatter:
         if ema_200:
             ema_str += f" | 200: {ema_200:,.1f}"
 
-        # Fundamentals
-        fund = res.get("fundamentals", {})
         pe = fund.get("pe_ratio")
         pe_str = f"{pe:.1f}" if pe is not None else "N/A"
         pb = fund.get("price_to_book")
         pb_str = f"{pb:.2f}" if pb is not None else "N/A"
-        roe = fund.get("roe")
-        roe_str = f"{roe * 100:.1f}%" if roe is not None else "N/A"
-        de = fund.get("debt_to_equity")
+        roe_pct = fund.get("roe_percent")
+        roe_raw = fund.get("roe")
+        roe_str = f"{roe_pct:.1f}%" if roe_pct is not None else (f"{roe_raw * 100:.1f}%" if roe_raw is not None else "N/A")
+        de = fund.get("debt_to_equity_ratio") if fund.get("debt_to_equity_ratio") is not None else fund.get("debt_to_equity")
         de_str = f"{de:.1f}" if de is not None else "N/A"
-        margin = fund.get("profit_margins")
-        margin_str = f"{margin * 100:.1f}%" if margin is not None else "N/A"
+        margin_pct = fund.get("profit_margin_percent")
+        margin_raw = fund.get("profit_margins")
+        margin_str = f"{margin_pct:.1f}%" if margin_pct is not None else (f"{margin_raw * 100:.1f}%" if margin_raw is not None else "N/A")
 
         # News
-        news_items = res.get("news", [])
+        news_items = news_obj.get("recent_headlines") or res.get("news") or []
         news_str = ""
         if news_items:
-            recent_titles = [f"• {escape_html(n.get('title', ''))}" for n in news_items[:2]]
-            news_str = "\n<b>Recent Headlines:</b>\n" + "\n".join(recent_titles) + "\n"
+            recent_titles = [f"• {escape_html(n.get('title', ''))}" for n in news_items[:2] if n.get("title")]
+            if recent_titles:
+                news_str = "\n<b>Recent Headlines:</b>\n" + "\n".join(recent_titles) + "\n"
 
-        src = res.get("data_source", "yfinance")
+        src = res.get("price_source") or res.get("data_source", "yfinance")
+        is_live = bool(res.get("is_live_price", False))
+        feed_tag = "LIVE" if is_live else "DELAYED/RESEARCH ONLY"
         timestamp = res.get("retrieved_at_utc", "")
         if timestamp:
             timestamp = timestamp.split(".")[0].replace("T", " ") + " UTC"
+
+        explain_section = ""
+        if explanation:
+            bull_lines = "\n".join(f"  • {escape_html(b)}" for b in explanation.get("bullish_evidence", [])[:3]) or "  • None identified"
+            bear_lines = "\n".join(f"  • {escape_html(b)}" for b in explanation.get("bearish_evidence", [])[:3]) or "  • None identified"
+            risk_lines = "\n".join(f"  • {escape_html(r)}" for r in explanation.get("main_risks", [])[:2])
+            inv_lines = "\n".join(f"  • {escape_html(i)}" for i in explanation.get("invalidation_conditions", [])[:2])
+            cls_badge = explanation.get("classification", "NEUTRAL")
+            mode_note = explanation.get("analysis_mode", "DETERMINISTIC_QUANTITATIVE")
+            explain_section = (
+                f"\n🟢 <b>Bullish Evidence:</b>\n{bull_lines}\n\n"
+                f"🔴 <b>Bearish Evidence:</b>\n{bear_lines}\n\n"
+                f"⚠️ <b>Risk & Invalidation:</b>\n{risk_lines}\n{inv_lines}\n\n"
+                f"🧭 <b>Research Conclusion:</b> <b>{escape_html(cls_badge)}</b> <i>(Research Only — Not a BUY/SELL order)</i>\n"
+                f"🤖 <i>Engine: {escape_html(mode_note)}</i>\n"
+            )
 
         return (
             f"🔬 <b>STOCK RESEARCH: {escape_html(symbol)}</b>\n"
             f"<b>Company:</b> {escape_html(comp)} ({escape_html(sector)})\n"
             f"━━━━━━━━━━━━━━━━━━━\n"
-            f"<b>CMP:</b> {cmp_str} ({chg_sign}{chg:.2f}%)\n"
+            f"<b>CMP:</b> {cmp_str} ({chg_sign}{chg:.2f}%) <i>[{feed_tag}]</i>\n"
             f"<b>Composite Score:</b> <b>{comp_score:.1f}/100</b>\n"
             f"(Technicals: {tech_score:.1f} | Fundamentals: {fund_score:.1f})\n\n"
             f"📈 <b>Technical Indicators:</b>\n"
-            f"• Trend: <b>{trend}</b>\n"
+            f"• Trend: <b>{escape_html(trend)}</b>\n"
             f"• RSI (14): {rsi_str}\n"
             f"• EMAs: {ema_str}\n\n"
             f"🏛️ <b>Fundamental Health:</b>\n"
@@ -319,8 +347,9 @@ class TelegramFormatter:
             f"• Return on Equity (ROE): {roe_str}\n"
             f"• Debt-to-Equity: {de_str}\n"
             f"• Net Profit Margin: {margin_str}\n"
-            f"{news_str}\n"
-            f"🔍 <i>Data Source: {escape_html(src)} ({escape_html(timestamp)})</i>"
+            f"{news_str}"
+            f"{explain_section}\n"
+            f"🔍 <i>Data Source: {escape_html(src)} [{feed_tag}] ({escape_html(timestamp)})</i>"
         )
 
     @staticmethod
@@ -371,12 +400,14 @@ class TelegramFormatter:
             decision = "WAIT"
             exec_label = "REJECTED (Non-viable Risk/Reward or invalid Stop-Loss)"
 
+        plan_qty = (plan.get("recommended_quantity") if plan and plan.get("recommended_quantity") is not None else (plan.get("quantity", 0) if plan else 0))
+        plan_debit = (plan.get("total_estimated_entry_debit") if plan and plan.get("total_estimated_entry_debit") is not None else (plan.get("total_estimated_debit", 9999) if plan else 9999))
+        plan_has_result = bool(plan and (plan.get("status") == "PLAN_GENERATED" or (plan.get("is_actionable") is True and plan_qty >= 1)))
         plan_actionable = bool(
-            plan
-            and plan.get("status") == "PLAN_GENERATED"
+            plan_has_result
             and plan.get("is_actionable", True)
-            and plan.get("quantity", 0) >= 1
-            and plan.get("total_estimated_debit", 9999) <= 500.0
+            and plan_qty >= 1
+            and plan_debit <= 500.0
         )
 
         # Never emit an actionable BUY label if data is delayed OR sizing is not possible / unaffordable / funds unverified
@@ -441,16 +472,16 @@ class TelegramFormatter:
         gross_t2_str = "N/A"
         fund_status = "Not evaluated"
 
-        if plan and plan.get("status") == "PLAN_GENERATED":
-            qty = plan.get("quantity", 0)
+        if plan and plan_has_result:
+            qty = plan_qty
             qty_str = f"{qty} share{'s' if qty != 1 else ''}"
-            debit = plan.get("total_estimated_debit", 0.0)
+            debit = plan_debit
             debit_str = f"₹{debit:,.2f}"
-            entry_chg = plan.get("entry_charges", {}).get("total_charges", 0.0)
+            entry_chg = (plan.get("entry_charges_breakdown") or plan.get("entry_charges") or {}).get("total_charges", 0.0)
             charges_str = f"₹{entry_chg:,.2f}"
-            t1_proj = plan.get("target_1_projection", {})
-            t2_proj = plan.get("target_2_projection", {})
-            sl_proj = plan.get("stop_loss_projection", {})
+            t1_proj = plan.get("target_1_projections") or plan.get("target_1_projection") or {}
+            t2_proj = plan.get("target_2_projections") or plan.get("target_2_projection") or {}
+            sl_proj = plan.get("stop_loss_projections") or plan.get("stop_loss_projection") or {}
 
             gross_t1 = t1_proj.get("gross_profit", 0.0)
             gross_t2 = t2_proj.get("gross_profit", 0.0)
@@ -512,11 +543,16 @@ class TelegramFormatter:
         return "\n".join(output)
 
     @staticmethod
-    def format_portfolio(holdings_resp: Dict[str, Any], margin_resp: Dict[str, Any]) -> str:
-        """Format /portfolio response from Groww."""
-        # Available cash
+    def format_portfolio(
+        holdings_resp: Dict[str, Any],
+        margin_resp: Dict[str, Any],
+        portfolio_intel: Optional[Dict[str, Any]] = None,
+    ) -> str:
+        """Format /portfolio response from Groww with verified cash, allocation, and observed risk."""
         margin_status = margin_resp.get("status", "UNAUTHENTICATED")
-        cash_val = margin_resp.get("available_cash")
+        cash_val = margin_resp.get("clear_cash")
+        if cash_val is None:
+            cash_val = margin_resp.get("available_cash")
         cash_ts = margin_resp.get("retrieved_at_utc", "")
         if cash_ts:
             cash_ts = cash_ts.split(".")[0].replace("T", " ") + " UTC"
@@ -524,7 +560,7 @@ class TelegramFormatter:
         if margin_status == "SUCCESS" and cash_val is not None:
             cash_str = f"₹{cash_val:,.2f}"
             cash_badge = "✅ Verified Available"
-        elif margin_status == "AUTHENTICATION_FAILED":
+        elif margin_status in ("AUTHENTICATION_FAILED", "TOKEN_EXPIRED"):
             cash_str = "UNAVAILABLE"
             cash_badge = "⚠️ Authentication required / Token expired"
         elif margin_status == "NOT_CONFIGURED":
@@ -534,25 +570,50 @@ class TelegramFormatter:
             cash_str = "UNAVAILABLE"
             cash_badge = f"⚠️ Status: {margin_status}"
 
-        # Holdings
-        holdings_list = holdings_resp.get("holdings", [])
-        h_status = holdings_resp.get("status", "UNKNOWN")
+        holdings_lines: List[str] = []
+        extra_sections: List[str] = []
 
-        holdings_lines = []
-        if holdings_list:
-            for h in holdings_list[:10]:
-                sym = h.get("symbol") or h.get("trading_symbol") or "Stock"
-                qty = h.get("quantity", 0)
-                avg = h.get("avg_price", 0.0)
-                cur = h.get("current_price", avg)
-                pnl = h.get("pnl", 0.0)
-                pnl_sign = "+" if pnl >= 0 else ""
-                holdings_lines.append(f"• <b>{sym}</b>: {qty} shares @ ₹{avg:,.2f} (P&L: {pnl_sign}₹{pnl:,.2f})")
+        if portfolio_intel and portfolio_intel.get("holdings"):
+            for h in portfolio_intel["holdings"][:10]:
+                sym = h["symbol"]
+                qty = h["quantity"]
+                avg = h.get("average_price")
+                cmp_val = h.get("current_price")
+                pnl = h.get("unrealized_pnl")
+                alloc = h.get("allocation_pct")
+                avg_str = f"₹{avg:,.2f}" if avg is not None else "Avg N/A"
+                cmp_str = f"₹{cmp_val:,.2f} [DELAYED]" if cmp_val is not None else "CMP UNAVAILABLE"
+                pnl_str = f"{'+' if pnl >= 0 else ''}₹{pnl:,.2f}" if pnl is not None else "P&L UNAVAILABLE"
+                alloc_str = f" | {alloc:.1f}%" if alloc is not None else ""
+                holdings_lines.append(
+                    f"• <b>{escape_html(sym)}</b>: {qty:g} sh @ {avg_str} | {cmp_str} | {pnl_str}{alloc_str}"
+                )
+
+            sec_alloc = portfolio_intel.get("sector_allocation_pct") or {}
+            if sec_alloc:
+                sec_parts = [f"{escape_html(k)}: {v:.1f}%" for k, v in sorted(sec_alloc.items(), key=lambda x: x[1], reverse=True)[:4]]
+                extra_sections.append(f"\n📊 <b>Sector Concentration:</b> {', '.join(sec_parts)}")
+
+            obs_risks = portfolio_intel.get("observed_risks") or []
+            if obs_risks:
+                extra_sections.append("\n⚠️ <b>Observed Portfolio Risks:</b>\n" + "\n".join(f"• {escape_html(r)}" for r in obs_risks[:4]))
         else:
-            if h_status == "SUCCESS":
-                holdings_lines.append("<i>No active demat equity holdings found.</i>")
+            holdings_list = holdings_resp.get("holdings", [])
+            h_status = holdings_resp.get("status", "UNKNOWN")
+            if holdings_list:
+                for h in holdings_list[:10]:
+                    sym = h.get("symbol") or h.get("trading_symbol") or "Stock"
+                    qty = h.get("quantity", 0)
+                    avg = h.get("average_price") if h.get("average_price") is not None else h.get("avg_price")
+                    avg_str = f"₹{avg:,.2f}" if (avg is not None and avg > 0) else "Avg UNAVAILABLE"
+                    pnl = h.get("pnl")
+                    pnl_str = f"{'+' if pnl >= 0 else ''}₹{pnl:,.2f}" if pnl is not None else "P&L UNAVAILABLE"
+                    holdings_lines.append(f"• <b>{escape_html(sym)}</b>: {qty} shares @ {avg_str} ({pnl_str})")
             else:
-                holdings_lines.append(f"<i>Holdings status: {h_status}</i>")
+                if h_status == "SUCCESS":
+                    holdings_lines.append("<i>No active demat equity holdings found.</i>")
+                else:
+                    holdings_lines.append(f"<i>Holdings status: {escape_html(h_status)}</i>")
 
         return (
             f"💼 <b>GROWW PORTFOLIO & CASH (READ-ONLY)</b>\n"
@@ -562,7 +623,8 @@ class TelegramFormatter:
             f"<b>Retrieved:</b> {escape_html(cash_ts)}\n\n"
             f"📦 <b>Demat Holdings:</b>\n"
             + "\n".join(holdings_lines)
-            + "\n\n<i>Note: Fetched live via Groww Read-Only API. Order execution occurs strictly manually.</i>"
+            + "".join(extra_sections)
+            + "\n\n<i>Note: Holdings from Groww Read-Only API; valuations use delayed market data where verified. Manual execution only.</i>"
         )
 
     @staticmethod
@@ -649,11 +711,20 @@ class TelegramFormatter:
         message = details.get("message", "")
         price = details.get("price")
         price_str = f"CMP: ₹{price:,.2f}" if price else ""
+        data_source = details.get("data_source", "yfinance")
+        ts = details.get("timestamp", datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"))
+        is_live = bool(details.get("is_live_price", False))
+        qual_label = "LIVE" if is_live else "DELAYED/RESEARCH ONLY"
+        status_label = details.get("status_label", "RESEARCH ONLY — NOT AN ORDER")
+        risks = details.get("risks", "Market volatility and delayed-feed price discrepancy.")
 
         return (
             f"{icon} <b>EVENT ALERT: {title}</b>\n"
             f"━━━━━━━━━━━━━━━━━━━\n"
-            f"{f'<b>Symbol:</b> {escape_html(symbol)} | {price_str}' if symbol else ''}\n"
-            f"<b>Details:</b> <i>{escape_html(message)}</i>\n\n"
-            "<i>Note: Price-level alert only. No broker orders were created or modified.</i>"
+            f"{f'<b>Symbol:</b> {escape_html(symbol)} | {price_str}\n' if symbol else ''}"
+            f"<b>Classification:</b> {escape_html(qual_label)} ({escape_html(status_label)})\n"
+            f"<b>Reason:</b> <i>{escape_html(message)}</i>\n"
+            f"<b>Risk Factors:</b> <i>{escape_html(risks)}</i>\n"
+            f"<b>Source:</b> {escape_html(data_source)} @ {escape_html(str(ts))}\n\n"
+            "<i>Note: Intelligence alert only. No broker orders were created or modified.</i>"
         )

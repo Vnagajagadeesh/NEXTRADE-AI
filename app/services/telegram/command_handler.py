@@ -84,7 +84,7 @@ class TelegramCommandHandler:
             elif cmd in ("/opportunities", "/topstocks"):
                 reply = await self._cmd_topstocks()
             elif cmd in ("/watchlist", "/stocks"):
-                reply = await self._cmd_watchlist()
+                reply = await self._cmd_watchlist(args)
             elif cmd in ("/analyse", "/analyze"):
                 reply = await self._cmd_analyse(args)
             elif cmd == "/signals":
@@ -181,15 +181,18 @@ class TelegramCommandHandler:
         return TelegramFormatter.format_top_stocks(ranked, market_regime=regime)
 
     async def _cmd_analyse(self, args: List[str]) -> str:
-        """Perform deep stock research for a specified symbol."""
+        """Perform deep explainable stock research for a specified symbol."""
         if not args:
             return (
                 "ℹ️ <b>Please specify a symbol:</b>\n\n"
                 "Example: <code>/analyse INFY</code> or <code>/analyse WIPRO</code>"
             )
+        from app.core.research.explainable_analyst import ExplainableResearchAnalyst
+
         symbol = args[0].strip().upper()
         res = stock_research_engine.research_stock(symbol)
-        return TelegramFormatter.format_stock_research(symbol, res)
+        explanation = ExplainableResearchAnalyst.analyze(res)
+        return TelegramFormatter.format_stock_research(symbol, res, explanation=explanation)
 
     async def _cmd_signals(self) -> str:
         """Generate or retrieve active trading recommendations with ₹500 cap sizing."""
@@ -273,7 +276,7 @@ class TelegramCommandHandler:
                 target_1=t1,
                 target_2=t2,
             ) if (ep > 0 and sl > 0 and t1 > 0 and t2 > 0) else {"status": "BLOCKED_FUNDS_UNAVAILABLE", "is_actionable": False}
-            if plan.get("is_actionable", False) and plan.get("quantity", 0) >= 1:
+            if plan.get("is_actionable", False) and (plan.get("recommended_quantity") or plan.get("quantity", 0)) >= 1:
                 actionable_list.append((opp, plan))
 
         if not actionable_list:
@@ -318,10 +321,13 @@ class TelegramCommandHandler:
         return "\n\n━━━━━━━━━━━━━━━━━━━\n\n".join(outputs)
 
     async def _cmd_portfolio(self) -> str:
-        """Fetch actual Groww cash and holdings safely."""
+        """Fetch actual Groww cash and holdings safely with valuation & concentration risk."""
+        from app.core.research.portfolio_intelligence import PortfolioIntelligenceEngine
+
         margin_resp = groww_service.get_available_margin()
         holdings_resp = groww_service.get_holdings()
-        return TelegramFormatter.format_portfolio(holdings_resp, margin_resp)
+        portfolio_intel = PortfolioIntelligenceEngine.analyze_portfolio(holdings_resp, margin_resp)
+        return TelegramFormatter.format_portfolio(holdings_resp, margin_resp, portfolio_intel=portfolio_intel)
 
     async def _cmd_report(self) -> str:
         """Generate comprehensive executive report."""
@@ -396,30 +402,37 @@ class TelegramCommandHandler:
         }
         return TelegramFormatter.format_system_status(status_info)
 
-    async def _cmd_watchlist(self) -> str:
-        """Fetch and format the configured liquid NSE equities watchlist."""
-        from app.core.universe.nifty50 import get_nifty50_symbols, get_smallcap_watchlist
+    async def _cmd_watchlist(self, args: Optional[List[str]] = None) -> str:
+        """Manage or display the persisted NSE watchlist and liquid universe."""
+        from app.core.research.watchlist_manager import WatchlistManager
+        from app.core.universe.nifty50 import get_nifty50_symbols
 
-        nifty_stocks = get_nifty50_symbols()[:15]
-        smallcaps = get_smallcap_watchlist()[:5]
+        wm = WatchlistManager(deduplicator=self.dedup)
+        if args and len(args) >= 2 and args[0].lower() in ("add", "remove", "rm", "del"):
+            action = args[0].lower()
+            target_sym = args[1]
+            res = wm.add_symbol(target_sym) if action == "add" else wm.remove_symbol(target_sym)
+            icon = "✅" if res["success"] else "⚠️"
+            return f"{icon} <b>Watchlist Update:</b> {res['message']}\n\n<i>Send <code>/watchlist</code> to view your tracked symbols.</i>"
+
+        user_symbols = wm.get_symbols()
+        nifty_stocks = get_nifty50_symbols()[:10]
 
         lines = [
             "📋 <b>CONFIGURED NSE WATCHLIST</b>",
             "━━━━━━━━━━━━━━━━━━━",
-            "<i>Actively surveyed by NEXTRADE AI research engines</i>\n",
-            "🏛️ <b>Large-Cap Liquid Universe (NIFTY 50 Sample):</b>",
+            "<b>Your Persisted Watchlist:</b>",
         ]
+        for sym in user_symbols:
+            lines.append(f"• <b>{sym.replace('.NS', '')}</b> (NSE)")
+
+        lines.append("\n🏛️ <b>NIFTY 50 Liquid Universe (Sample):</b>")
         for s in nifty_stocks:
             sym_clean = s.get("symbol", "").replace(".NS", "")
             lines.append(f"• <b>{sym_clean}</b> — {s.get('name', sym_clean)} ({s.get('sector', 'Diversified')})")
 
-        lines.append("\n🚀 <b>Selected High-Momentum Small/Mid-Caps:</b>")
-        for s in smallcaps:
-            sym_clean = s.get("symbol", "").replace(".NS", "")
-            lines.append(f"• <b>{sym_clean}</b> — {s.get('name', sym_clean)} ({s.get('sector', 'Diversified')})")
-
-        lines.append("\n💡 <i>Use <code>/analyse SYMBOL</code> for deep-dive quantitative analysis.</i>")
-        lines.append("<i>Use <code>/opportunities</code> to see current qualified setups.</i>")
+        lines.append("\n💡 <i>Manage: <code>/watchlist add SYMBOL</code> or <code>/watchlist remove SYMBOL</code></i>")
+        lines.append("💡 <i>Research: <code>/analyse SYMBOL</code> | Setups: <code>/opportunities</code></i>")
         return "\n".join(lines)
 
     def _cmd_stop(self) -> str:

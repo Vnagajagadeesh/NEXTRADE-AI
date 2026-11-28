@@ -18,13 +18,17 @@ Integrates:
 
 from typing import Dict, Any, List, Optional, Tuple
 from datetime import datetime, timezone
+import hashlib
 import logging
 import math
+import time
 import numpy as np
 import pandas as pd
 import yfinance as yf
 
+from app.config import settings
 from app.core.market_data import get_market_data_provider
+from app.core.market_data.governance import DataGovernanceClassifier
 from app.core.indicators.technical import TechnicalIndicators
 from app.core.universe.nifty50 import get_stock_by_symbol
 from app.core.broker.market_hours import is_nse_market_open
@@ -41,7 +45,7 @@ class StockResearchEngine:
     """Performs end-to-end multi-disciplinary research on an NSE cash equity."""
 
     def __init__(self):
-        pass
+        self._research_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
 
     def research_stock(
         self,
@@ -49,10 +53,17 @@ class StockResearchEngine:
         custom_hist: Optional[pd.DataFrame] = None,
         custom_info: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        """Perform full research audit on an individual NSE ticker."""
+        """Perform full research audit on an individual NSE ticker (with TTL caching for live calls)."""
         clean_sym = symbol.strip().upper()
         if not clean_sym.endswith(".NS") and not clean_sym.startswith("^"):
             clean_sym = f"{clean_sym}.NS"
+
+        if custom_hist is None and custom_info is None:
+            cached = self._research_cache.get(clean_sym)
+            if cached is not None:
+                cached_at, cached_payload = cached
+                if (time.time() - cached_at) < settings.CACHE_TTL_SECONDS:
+                    return cached_payload
 
         now_utc = datetime.now(timezone.utc)
         now_iso = now_utc.isoformat()
@@ -185,7 +196,18 @@ class StockResearchEngine:
         fund_score = fundamentals.get("fundamental_score", 50)
         composite_score = round((tech_score * 0.6) + (fund_score * 0.4), 1)
 
-        return {
+        governance = DataGovernanceClassifier.classify_observation(
+            provider=data_source,
+            instrument=clean_sym,
+            price=technicals["current_price"],
+            timestamp=exchange_ts,
+            is_live=is_live_price,
+            is_eod=not market_open,
+            is_stale=False,
+            is_synthetic=False,
+        )
+
+        result = {
             "symbol": clean_sym,
             "company_name": company_name,
             "sector": sector,
@@ -197,6 +219,7 @@ class StockResearchEngine:
             "exchange_session_status": "OPEN" if market_open else f"MARKET_CLOSED ({session_reason})",
             "price_source": data_source,
             "data_quality": data_quality,
+            "data_governance": governance,
             "is_live_price": is_live_price,
             "is_stale": False,
             "composite_score": composite_score,
@@ -207,6 +230,9 @@ class StockResearchEngine:
             "data_source": data_source,
             "status": "SUCCESS",
         }
+        if custom_hist is None and custom_info is None:
+            self._research_cache[clean_sym] = (time.time(), result)
+        return result
 
     def _analyze_technicals(self, df: pd.DataFrame) -> Dict[str, Any]:
         """Compute technical indicators, trend strength, pivot levels, and volume structure."""
@@ -395,6 +421,42 @@ class StockResearchEngine:
                 logger.warning("Failed to fetch fundamentals/news for %s: %s", symbol, e)
                 info = {}
 
+        # Deduplicate news and classify confirmation status & market relevance
+        seen_hashes = set()
+        structured_news: List[Dict[str, Any]] = []
+        for item in news_items:
+            title = (item.get("title") or "").strip()
+            if not title:
+                continue
+            h = hashlib.sha256(title.lower().encode("utf-8")).hexdigest()[:16]
+            if h in seen_hashes:
+                continue
+            seen_hashes.add(h)
+
+            t_low = title.lower()
+            if any(k in t_low for k in ("result", "q1", "q2", "q3", "q4", "earnings", "profit")):
+                cat = "QUARTERLY_RESULTS"
+            elif any(k in t_low for k in ("dividend", "payout")):
+                cat = "DIVIDEND"
+            elif any(k in t_low for k in ("split", "bonus")):
+                cat = "SPLIT_BONUS"
+            elif any(k in t_low for k in ("merger", "acquisition", "acquire")):
+                cat = "MERGER_ACQUISITION"
+            elif any(k in t_low for k in ("sebi", "rbi", "regulatory", "penalty", "approval")):
+                cat = "REGULATORY"
+            else:
+                cat = "GENERAL_NEWS"
+
+            pub = str(item.get("publisher") or "")
+            is_official = any(k in pub.upper() for k in ("NSE", "BSE", "EXCHANGE", "SEBI", "FILING"))
+            structured_news.append({
+                **item,
+                "affected_symbol": symbol,
+                "category": cat,
+                "confirmation_status": "CONFIRMED_EXCHANGE_DISCLOSURE" if is_official else "MEDIA_REPORT_OR_WIRE",
+                "market_relevance": f"May influence {symbol.replace('.NS', '')} sentiment ({cat.replace('_', ' ').lower()}); verify official NSE filing.",
+            })
+
         # Fundamental metrics with strict null/missing handling (never fabricated)
         pe_ratio = info.get("trailingPE") or info.get("forwardPE")
         pb_ratio = info.get("priceToBook")
@@ -407,26 +469,81 @@ class StockResearchEngine:
         trailing_eps = info.get("trailingEps")
         forward_eps = info.get("forwardEps")
         dividend_yield = info.get("dividendYield")  # decimal e.g. 0.015 = 1.5%
+        operating_cashflow = info.get("operatingCashflow")
+        free_cashflow = info.get("freeCashflow")
+
+        available_count = sum(
+            1 for v in (pe_ratio, pb_ratio, roe, profit_margin, operating_margin, rev_growth, debt_to_equity, trailing_eps)
+            if v is not None
+        )
+        missing_metrics = [
+            name for name, val in [
+                ("P/E Ratio", pe_ratio),
+                ("P/B Ratio", pb_ratio),
+                ("ROE", roe),
+                ("Operating Margin", operating_margin),
+                ("Profit Margin", profit_margin),
+                ("Revenue Growth", rev_growth),
+                ("Debt-to-Equity", debt_to_equity),
+                ("EPS", trailing_eps),
+                ("Operating Cash Flow", operating_cashflow),
+                ("Free Cash Flow", free_cashflow),
+            ]
+            if val is None
+        ]
+
+        strengths: List[str] = []
+        weaknesses: List[str] = []
 
         # Fundamental Quality Scoring (0 to 100)
         score = 50.0
         if roe is not None:
-            if roe > 0.15: score += 10
-            elif roe < 0.08: score -= 8
+            if roe > 0.15:
+                score += 10
+                strengths.append(f"Strong Return on Equity ({roe * 100:.1f}% > 15%).")
+            elif roe < 0.08:
+                score -= 8
+                weaknesses.append(f"Low Return on Equity ({roe * 100:.1f}% < 8%).")
         if debt_to_equity is not None:
-            if debt_to_equity < 50.0: score += 10
-            elif debt_to_equity > 150.0: score -= 12
+            if debt_to_equity < 50.0:
+                score += 10
+                strengths.append(f"Conservative leverage (Debt/Equity {debt_to_equity / 100:.2f}x < 0.5x).")
+            elif debt_to_equity > 150.0:
+                score -= 12
+                weaknesses.append(f"Elevated debt burden (Debt/Equity {debt_to_equity / 100:.2f}x > 1.5x).")
         if profit_margin is not None:
-            if profit_margin > 0.12: score += 8
-            elif profit_margin < 0.04: score -= 8
+            if profit_margin > 0.12:
+                score += 8
+                strengths.append(f"Healthy net profit margin ({profit_margin * 100:.1f}%).")
+            elif profit_margin < 0.04:
+                score -= 8
+                weaknesses.append(f"Thin net profit margin ({profit_margin * 100:.1f}%).")
         if rev_growth is not None and rev_growth > 0.10:
             score += 8
+            strengths.append(f"Solid revenue growth ({rev_growth * 100:.1f}%).")
         if pe_ratio is not None:
-            if 10.0 <= pe_ratio <= 35.0: score += 6
-            elif pe_ratio > 70.0: score -= 8
+            if 10.0 <= pe_ratio <= 35.0:
+                score += 6
+            elif pe_ratio > 70.0:
+                score -= 8
+                weaknesses.append(f"Expensive valuation (P/E {pe_ratio:.1f} > 70).")
         fund_score = round(max(0.0, min(100.0, score)), 1)
 
-        health_rating = "HEALTHY" if fund_score >= 65 else ("MODERATE" if fund_score >= 45 else "WEAK")
+        if available_count < 3:
+            health_rating = "INSUFFICIENT_DATA"
+            fundamental_classification = "Insufficient Data"
+        elif fund_score >= 65:
+            health_rating = "HEALTHY"
+            fundamental_classification = "Fundamentally Strong"
+        elif fund_score >= 45:
+            health_rating = "MODERATE"
+            fundamental_classification = "Fundamentally Moderate"
+        else:
+            health_rating = "WEAK"
+            fundamental_classification = "Fundamentally Weak"
+
+        fiscal_ts = info.get("lastFiscalYearEnd")
+        reporting_period = datetime.fromtimestamp(fiscal_ts, tz=timezone.utc).strftime("%Y-%m-%d") if fiscal_ts else "Latest Reported Period (Exact date unavailable)"
 
         fundamentals = {
             "pe_ratio": round(float(pe_ratio), 2) if pe_ratio is not None else None,
@@ -440,15 +557,24 @@ class StockResearchEngine:
             "trailing_eps": round(float(trailing_eps), 2) if trailing_eps is not None else None,
             "forward_eps": round(float(forward_eps), 2) if forward_eps is not None else None,
             "dividend_yield_percent": round(float(dividend_yield) * 100, 2) if dividend_yield is not None else None,
+            "operating_cashflow": float(operating_cashflow) if operating_cashflow is not None else None,
+            "free_cashflow": float(free_cashflow) if free_cashflow is not None else None,
             "balance_sheet_health": health_rating,
+            "classification": fundamental_classification,
             "fundamental_score": fund_score,
-            "data_source": "YFINANCE_COMPANY_PROFILE",
+            "strengths": strengths,
+            "weaknesses": weaknesses,
+            "missing_metrics": missing_metrics,
+            "reporting_period": reporting_period,
+            "retrieved_at_utc": datetime.now(timezone.utc).isoformat(),
+            "data_source": "YFINANCE_COMPANY_PROFILE (Historical Financials)",
         }
 
         news_events = {
             "earnings_calendar_date": info.get("earningsDate", [None])[0] if isinstance(info.get("earningsDate"), list) and info.get("earningsDate") else None,
             "ex_dividend_date": datetime.fromtimestamp(info.get("exDividendDate"), tz=timezone.utc).strftime("%Y-%m-%d") if info.get("exDividendDate") else None,
-            "recent_headlines": news_items,
+            "recent_headlines": structured_news,
+            "retrieved_at_utc": datetime.now(timezone.utc).isoformat(),
             "data_source": "YFINANCE_COMPANY_NEWS",
         }
 

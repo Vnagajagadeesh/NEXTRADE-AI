@@ -47,44 +47,55 @@ class NotificationDeduplicator:
         raw = f"{notification_type.upper()}:{symbol.upper() if symbol else 'GLOBAL'}:{context_key}"
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
-    def is_paused(self) -> bool:
-        """Check whether non-critical notifications are paused."""
+    def get_state(self, key: str, default: Optional[str] = None) -> Optional[str]:
+        """Read a key-value runtime state entry from TelegramBotState."""
         db: Session = self.session_factory()
         try:
-            state = db.query(TelegramBotState).filter(TelegramBotState.key == "notifications_paused").first()
-            if state and state.value.lower() in ("true", "1", "yes"):
-                return True
-            return False
+            row = db.query(TelegramBotState).filter(TelegramBotState.key == key).first()
+            return row.value if row else default
         except Exception as e:
-            logger.warning("Error reading telegram pause state: %s", e)
-            return False
+            logger.warning("Error reading state key=%s: %s", key, e)
+            return default
         finally:
             db.close()
 
-    def set_paused(self, paused: bool) -> bool:
-        """Update notification pause state in database."""
+    def set_state(self, key: str, value: str) -> bool:
+        """Persist a key-value runtime state entry into TelegramBotState."""
         db: Session = self.session_factory()
         try:
-            state = db.query(TelegramBotState).filter(TelegramBotState.key == "notifications_paused").first()
-            val_str = "true" if paused else "false"
-            if state:
-                state.value = val_str
-                state.updated_at = datetime.now(timezone.utc)
+            row = db.query(TelegramBotState).filter(TelegramBotState.key == key).first()
+            if row:
+                row.value = str(value)
+                row.updated_at = datetime.now(timezone.utc)
             else:
-                state = TelegramBotState(
-                    key="notifications_paused",
-                    value=val_str,
-                    updated_at=datetime.now(timezone.utc),
-                )
-                db.add(state)
+                db.add(TelegramBotState(key=key, value=str(value), updated_at=datetime.now(timezone.utc)))
             db.commit()
             return True
         except Exception as e:
-            logger.error("Error setting telegram pause state: %s", e)
+            logger.error("Error persisting state key=%s: %s", key, e)
             db.rollback()
             return False
         finally:
             db.close()
+
+    def is_paused(self) -> bool:
+        """Check whether non-critical notifications are paused."""
+        val = self.get_state("notifications_paused", "false")
+        return bool(val and val.lower() in ("true", "1", "yes"))
+
+    @staticmethod
+    def is_quiet_hours(now_ist: Optional[datetime] = None) -> bool:
+        """Return True during overnight quiet hours (21:00 to 08:00 IST)."""
+        from zoneinfo import ZoneInfo
+
+        if now_ist is None:
+            now_ist = datetime.now(ZoneInfo("Asia/Kolkata"))
+        hr = now_ist.hour
+        return hr >= 21 or hr < 8
+
+    def set_paused(self, paused: bool) -> bool:
+        """Update notification pause state in database."""
+        return self.set_state("notifications_paused", "true" if paused else "false")
 
     def should_send(
         self,

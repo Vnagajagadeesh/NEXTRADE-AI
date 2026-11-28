@@ -43,7 +43,10 @@ class TelegramScheduler:
         self.client = client or TelegramClient()
         self.dedup = deduplicator or NotificationDeduplicator()
         self._completed_daily_slots: set[str] = set()
-        self._last_evaluated_regime: Optional[str] = None
+        last_slot = self.dedup.get_state("last_completed_slot")
+        if last_slot:
+            self._completed_daily_slots.add(last_slot)
+        self._last_evaluated_regime: Optional[str] = self.dedup.get_state("last_evaluated_regime")
 
     def get_current_ist_time(self) -> datetime:
         """Return current time in Asia/Kolkata timezone."""
@@ -140,6 +143,7 @@ class TelegramScheduler:
                 cooldown_seconds=7200,
             )
         self._last_evaluated_regime = current_regime
+        self.dedup.set_state("last_evaluated_regime", str(current_regime))
 
         # 2. Rejection of delayed or stale data for BUY setups
         if intel.get("data_quality") == "DEGRADED_NO_BENCHMARK":
@@ -175,7 +179,47 @@ class TelegramScheduler:
             )
             alerts_sent += sent
 
+        # 4. Grouped Watchlist Movement & Volume Alerts (research-only, skips quiet hours)
+        if not self.dedup.is_quiet_hours(self.get_current_ist_time()):
+            alerts_sent += await self.run_watchlist_alerts()
+
         return alerts_sent
+
+    async def run_watchlist_alerts(self, watchlist_entries: Optional[List[Dict[str, Any]]] = None) -> int:
+        """Send a single grouped research alert for significant watchlist moves or volume spikes."""
+        from app.core.research.watchlist_manager import WatchlistManager
+
+        entries = watchlist_entries if watchlist_entries is not None else WatchlistManager(self.dedup).monitor_watchlist()
+        flagged = [e for e in entries if e.get("alerts") and "DATA_UNAVAILABLE" not in e["alerts"]]
+        if not flagged:
+            return 0
+
+        now_ist = self.get_current_ist_time()
+        today_str = now_ist.strftime("%Y-%m-%d")
+        lines = [
+            "📡 <b>WATCHLIST MARKET INTELLIGENCE ALERT</b>",
+            "━━━━━━━━━━━━━━━━━━━",
+            "<i>Status: RESEARCH ONLY (Not an actionable BUY/SELL order)</i>\n",
+        ]
+        for item in flagged[:5]:
+            cmp_val = item.get("current_price")
+            cmp_str = f"₹{cmp_val:,.2f}" if cmp_val else "UNAVAILABLE"
+            qual = "LIVE" if item.get("is_live_price") else "DELAYED/RESEARCH ONLY"
+            src = item.get("data_source", "yfinance")
+            alerts_str = ", ".join(item["alerts"])
+            lines.append(
+                f"• <b>{item['symbol']}</b> | {cmp_str} <i>[{qual}]</i>\n"
+                f"  Trend: {item.get('trend', 'UNKNOWN')} | Trigger: <b>{alerts_str}</b>\n"
+                f"  Source: {src} | Risk: Verify live depth in Groww before any decision."
+            )
+
+        lines.append(f"\n🕒 <i>Evaluated: {now_ist.strftime('%Y-%m-%d %H:%M IST')}</i>")
+        return await self.broadcast(
+            text="\n".join(lines),
+            notification_type="WATCHLIST_ALERT",
+            context_key=f"wl_grouped_{today_str}_{now_ist.hour}",
+            cooldown_seconds=3600,
+        )
 
     async def run_market_closing_report(self) -> int:
         """03:35 PM IST: Market closing report."""
@@ -240,6 +284,7 @@ class TelegramScheduler:
                 elif is_weekday:
                     await self.run_pre_market_report()
                 self._completed_daily_slots.add(slot)
+                self.dedup.set_state("last_completed_slot", slot)
                 return "HOLIDAY" if is_holiday else ("PRE_MARKET" if is_weekday else None)
 
         # Slot 2: 09:20 AM - 09:35 AM (Opening Assessment - Trading days only)
@@ -248,6 +293,7 @@ class TelegramScheduler:
             if slot not in self._completed_daily_slots:
                 await self.run_opening_assessment()
                 self._completed_daily_slots.add(slot)
+                self.dedup.set_state("last_completed_slot", slot)
                 return "OPENING"
 
         # Slot 3: Market Hours (09:35 AM - 03:25 PM - Trading days only)
@@ -257,6 +303,7 @@ class TelegramScheduler:
             if slot not in self._completed_daily_slots:
                 await self.run_market_hours_scan()
                 self._completed_daily_slots.add(slot)
+                self.dedup.set_state("last_completed_slot", slot)
                 return "MARKET_SCAN"
 
         # Slot 4: 03:35 PM - 03:55 PM (Closing Report - Trading days only)
@@ -265,6 +312,7 @@ class TelegramScheduler:
             if slot not in self._completed_daily_slots:
                 await self.run_market_closing_report()
                 self._completed_daily_slots.add(slot)
+                self.dedup.set_state("last_completed_slot", slot)
                 return "CLOSING"
 
         # Slot 5: 06:00 PM - 06:30 PM (Evening Research Summary - Trading days only)
@@ -273,6 +321,7 @@ class TelegramScheduler:
             if slot not in self._completed_daily_slots:
                 await self.run_evening_research_summary()
                 self._completed_daily_slots.add(slot)
+                self.dedup.set_state("last_completed_slot", slot)
                 return "EVENING"
 
         return None

@@ -51,6 +51,38 @@ class TelegramWorker:
         self.scheduler = scheduler or TelegramScheduler(client=self.client, deduplicator=self.dedup)
         self._shutdown_event = asyncio.Event()
         self._last_update_id: Optional[int] = None
+        self.conflict_409_count: int = 0
+        self.consecutive_poll_errors: int = 0
+        self.consecutive_scheduler_errors: int = 0
+        self.last_poll_ok_utc: Optional[str] = None
+        self.last_scheduler_ok_utc: Optional[str] = None
+
+    def check_db_health(self) -> bool:
+        """Verify database connectivity using a lightweight SELECT 1 check."""
+        from sqlalchemy import text
+        from app.database import SessionLocal
+
+        db = SessionLocal()
+        try:
+            db.execute(text("SELECT 1"))
+            return True
+        except Exception as e:
+            logger.critical("[FAILURE_ALERT] Database unavailable: %s", e)
+            return False
+        finally:
+            db.close()
+
+    def get_runtime_health(self) -> dict:
+        """Return structured runtime health metrics without exposing secrets."""
+        return {
+            "db_connected": self.check_db_health(),
+            "conflict_409_count": self.conflict_409_count,
+            "consecutive_poll_errors": self.consecutive_poll_errors,
+            "consecutive_scheduler_errors": self.consecutive_scheduler_errors,
+            "last_poll_ok_utc": self.last_poll_ok_utc,
+            "last_scheduler_ok_utc": self.last_scheduler_ok_utc,
+            "notifications_enabled": settings.is_notifications_enabled,
+        }
 
     def stop(self):
         """Signal worker to terminate."""
@@ -67,6 +99,7 @@ class TelegramWorker:
         logger.info("Authorized Chat IDs: %d configured", len(settings.authorized_telegram_chat_ids))
         logger.info("Notifications Enabled: %s", settings.is_notifications_enabled)
         logger.info("Safety Locks: LIVE_TRADING=%s, PAPER_TRADING=%s", settings.LIVE_TRADING_ENABLED, settings.PAPER_TRADING_ENABLED)
+        logger.info("Database Health: %s", "CONNECTED" if self.check_db_health() else "UNAVAILABLE")
         logger.info("==================================================")
 
         if not settings.is_notifications_enabled and not self.client.mock_mode:
@@ -79,14 +112,14 @@ class TelegramWorker:
         polling_task = asyncio.create_task(self._poll_updates_loop())
         scheduler_task = asyncio.create_task(self._scheduler_loop())
 
-        # Wait until shutdown event is triggered
-        await self._shutdown_event.wait()
-
-        # Cancel sub-tasks
-        polling_task.cancel()
-        scheduler_task.cancel()
-        await asyncio.gather(polling_task, scheduler_task, return_exceptions=True)
-        logger.info("Telegram worker shutdown complete.")
+        try:
+            # Wait until shutdown event is triggered
+            await self._shutdown_event.wait()
+        finally:
+            polling_task.cancel()
+            scheduler_task.cancel()
+            await asyncio.gather(polling_task, scheduler_task, return_exceptions=True)
+            logger.info("Telegram worker shutdown complete.")
 
     async def _poll_updates_loop(self):
         """Poll incoming messages from Telegram servers."""
@@ -103,6 +136,9 @@ class TelegramWorker:
                 )
 
                 if updates_resp.get("ok"):
+                    from datetime import datetime, timezone
+                    self.consecutive_poll_errors = 0
+                    self.last_poll_ok_utc = datetime.now(timezone.utc).isoformat()
                     results = updates_resp.get("result", [])
                     for update in results:
                         update_id = update.get("update_id")
@@ -112,28 +148,60 @@ class TelegramWorker:
                         # Process command
                         reply = await self.handler.handle_update(update)
                         if reply and reply.get("chat_id") and reply.get("text"):
-                            await self.client.send_message(
+                            send_resp = await self.client.send_message(
                                 chat_id=reply["chat_id"],
                                 text=reply["text"],
                             )
+                            if not send_resp.get("ok"):
+                                logger.warning(
+                                    "[FAILURE_ALERT] Telegram reply delivery failed: status=%s err=%s",
+                                    send_resp.get("status_code"),
+                                    send_resp.get("error", "Unknown"),
+                                )
                 else:
+                    status_code = updates_resp.get("status_code")
                     err = updates_resp.get("error", "Unknown")
-                    logger.debug("getUpdates returned non-ok: %s", err)
-                    await asyncio.sleep(3.0)
+                    if status_code == 409:
+                        self.conflict_409_count += 1
+                        logger.error(
+                            "[FAILURE_ALERT] DUPLICATE WORKER DETECTED (HTTP 409 Conflict #%d): "
+                            "Another instance is polling this bot token. Backing off 15s.",
+                            self.conflict_409_count,
+                        )
+                        await asyncio.sleep(15.0)
+                    else:
+                        self.consecutive_poll_errors += 1
+                        if self.consecutive_poll_errors >= 5:
+                            logger.critical(
+                                "[FAILURE_ALERT] Repeated Telegram polling failures (%d consecutive): %s",
+                                self.consecutive_poll_errors,
+                                err,
+                            )
+                        else:
+                            logger.warning("getUpdates returned non-ok (status=%s): %s", status_code, err)
+                        await asyncio.sleep(5.0)
 
             except asyncio.CancelledError:
                 break
             except Exception as e:
-                logger.error("Exception in update polling loop: %s", e, exc_info=True)
+                self.consecutive_poll_errors += 1
+                if self.consecutive_poll_errors >= 5:
+                    logger.critical("[FAILURE_ALERT] Repeated polling loop crashes (%d): %s", self.consecutive_poll_errors, e)
+                else:
+                    logger.error("Exception in update polling loop: %s", e, exc_info=True)
                 await asyncio.sleep(5.0)
 
     async def _scheduler_loop(self):
         """Periodically evaluate market schedule and automated reports."""
+        from datetime import datetime, timezone
+
         logger.info("Telegram schedule monitor loop started.")
         while not self._shutdown_event.is_set():
             try:
                 # Check schedule every 30 seconds
                 triggered_slot = await self.scheduler.check_and_run_schedule()
+                self.consecutive_scheduler_errors = 0
+                self.last_scheduler_ok_utc = datetime.now(timezone.utc).isoformat()
                 if triggered_slot:
                     logger.info("Scheduled slot [%s] executed successfully.", triggered_slot)
 
@@ -141,7 +209,11 @@ class TelegramWorker:
             except asyncio.CancelledError:
                 break
             except Exception as e:
-                logger.error("Exception in schedule loop: %s", e, exc_info=True)
+                self.consecutive_scheduler_errors += 1
+                if self.consecutive_scheduler_errors >= 5:
+                    logger.critical("[FAILURE_ALERT] Repeated scheduler crashes (%d): %s", self.consecutive_scheduler_errors, e)
+                else:
+                    logger.error("Exception in schedule loop: %s", e, exc_info=True)
                 await asyncio.sleep(30.0)
 
 
