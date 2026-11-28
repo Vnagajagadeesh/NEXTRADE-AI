@@ -1,0 +1,60 @@
+services:
+  # 1. FastAPI Backend API Server
+  backend:
+    build: .
+    container_name: nextrade_backend
+    restart: unless-stopped
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      - LIVE_TRADING_ENABLED=False
+      - PAPER_TRADING_ENABLED=False
+      - DATABASE_URL=sqlite:////app/data/paper_trading.db
+    volumes:
+      - nextrade_data:/app/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # 2. Telegram Autonomous Assistant & Scheduler Background Worker
+  telegram_worker:
+    build: .
+    container_name: nextrade_telegram_worker
+    restart: unless-stopped
+    command: python -m app.services.telegram.worker
+    env_file:
+      - .env
+    environment:
+      - LIVE_TRADING_ENABLED=False
+      - PAPER_TRADING_ENABLED=False
+      - DATABASE_URL=sqlite:////app/data/paper_trading.db
+    volumes:
+      - nextrade_data:/app/data
+    depends_on:
+      - backend
+
+  # 3. Streamlit Analytics Dashboard UI
+  dashboard:
+    build: .
+    container_name: nextrade_dashboard
+    restart: unless-stopped
+    command: streamlit run dashboard/streamlit_app.py --server.port 8501 --server.address 0.0.0.0 --server.headless true
+    ports:
+      - "8501:8501"
+    env_file:
+      - .env
+    environment:
+      - STREAMLIT_BACKEND_URL=http://backend:8000/api/v1
+    volumes:
+      - nextrade_data:/app/data
+    depends_on:
+      - backend
+
+volumes:
+  nextrade_data:
+    driver: local

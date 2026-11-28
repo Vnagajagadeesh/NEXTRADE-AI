@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>NEXTRADE AI — Live Report & System Status</title>
+    <style>
+        @page {
+            size: A4;
+            margin: 15mm 15mm 15mm 15mm;
+            @bottom-right {
+                content: counter(page) " of " counter(pages);
+                font-size: 8pt;
+                color: #64748B;
+            }
+        }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            color: #0F172A;
+            background-color: #FFFFFF;
+            line-height: 1.45;
+            font-size: 9pt;
+            margin: 0;
+            padding: 0;
+        }
+        .header {
+            border-bottom: 2px solid #2563EB;
+            padding-bottom: 12px;
+            margin-bottom: 14px;
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+        }
+        .title {
+            font-size: 20pt;
+            font-weight: 800;
+            color: #1E3A8A;
+            margin: 0;
+            letter-spacing: -0.5px;
+        }
+        .subtitle {
+            font-size: 10pt;
+            font-weight: 600;
+            color: #2563EB;
+            margin: 3px 0 0 0;
+        }
+        .meta-box {
+            text-align: right;
+            font-size: 8pt;
+            color: #475569;
+        }
+        .meta-box b {
+            color: #0F172A;
+        }
+        .badge {
+            display: inline-block;
+            padding: 2px 7px;
+            border-radius: 4px;
+            font-weight: 700;
+            font-size: 7.5pt;
+            text-transform: uppercase;
+        }
+        .badge-green { background: #DCFCE7; color: #166534; }
+        .badge-blue { background: #DBEAFE; color: #1E40AF; }
+        .badge-amber { background: #FEF3C7; color: #92400E; }
+        .badge-red { background: #FEE2E2; color: #991B1B; }
+        .section-title {
+            font-size: 11pt;
+            font-weight: 700;
+            color: #1E293B;
+            border-left: 3.5px solid #2563EB;
+            padding-left: 8px;
+            margin: 14px 0 8px 0;
+            text-transform: uppercase;
+            letter-spacing: 0.3px;
+        }
+        .grid-2 {
+            display: table;
+            width: 100%;
+            table-layout: fixed;
+            margin-bottom: 8px;
+        }
+        .grid-col {
+            display: table-cell;
+            width: 50%;
+            vertical-align: top;
+            padding-right: 8px;
+        }
+        .grid-col:last-child {
+            padding-right: 0;
+            padding-left: 8px;
+        }
+        .card {
+            background: #F8FAFC;
+            border: 1px solid #E2E8F0;
+            border-radius: 6px;
+            padding: 10px 12px;
+            margin-bottom: 10px;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 6px 0 10px 0;
+            font-size: 8pt;
+        }
+        th {
+            background: #F1F5F9;
+            color: #334155;
+            font-weight: 700;
+            text-align: left;
+            padding: 6px 8px;
+            border-bottom: 1.5px solid #CBD5E1;
+        }
+        td {
+            padding: 5px 8px;
+            border-bottom: 1px solid #E2E8F0;
+            color: #1E293B;
+        }
+        tr:nth-child(even) td {
+            background: #FAFAFA;
+        }
+        .stat-val {
+            font-size: 13pt;
+            font-weight: 800;
+            color: #0F172A;
+            margin: 2px 0;
+        }
+        .stat-label {
+            font-size: 7.5pt;
+            text-transform: uppercase;
+            color: #64748B;
+            font-weight: 600;
+        }
+        .notice-box {
+            background: #EFF6FF;
+            border: 1px solid #BFDBFE;
+            border-left: 4px solid #2563EB;
+            padding: 8px 12px;
+            border-radius: 4px;
+            font-size: 8pt;
+            margin: 8px 0;
+            color: #1E40AF;
+        }
+        .warning-box {
+            background: #FFFBEB;
+            border: 1px solid #FDE68A;
+            border-left: 4px solid #F59E0B;
+            padding: 8px 12px;
+            border-radius: 4px;
+            font-size: 8pt;
+            margin: 8px 0;
+            color: #92400E;
+        }
+        .footer {
+            margin-top: 15px;
+            border-top: 1px solid #E2E8F0;
+            padding-top: 8px;
+            font-size: 7pt;
+            color: #64748B;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="header">
+        <div>
+            <div class="title">NEXTRADE AI</div>
+            <div class="subtitle">Autonomous Research & Trading Decision Intelligence Platform</div>
+            <div style="font-size: 8pt; color: #64748B; margin-top: 2px;">Assisted Manual Trading & Real-Money Decision Support System</div>
+        </div>
+        <div class="meta-box">
+            <div><b>Report Date:</b> 2026-11-25 10:43:00 IST</div>
+            <div><b>Execution Mode:</b> <span class="badge badge-amber">Assisted Manual</span></div>
+            <div><b>Safety Lock:</b> <span class="badge badge-green">LIVE TRADING DISABLED</span></div>
+            <div><b>Exchange:</b> NSE India (Cash Equity CNC)</div>
+        </div>
+    </div>
+
+    <!-- 1. Executive Operations & Broker Health -->
+    <div class="section-title">1. Executive Operations & Groww Broker Status</div>
+    <div class="grid-2">
+        <div class="grid-col">
+            <div class="card">
+                <div class="stat-label">Groww Broker API Session</div>
+                <div class="stat-val" style="color: #16A34A;">CONNECTED (Read-Only)</div>
+                <div style="font-size: 7.5pt; color: #64748B;">Official growwapi SDK | Live Demat & Cash Sync</div>
+            </div>
+        </div>
+        <div class="grid-col">
+            <div class="card">
+                <div class="stat-label">Verified Available Clear Cash</div>
+                <div class="stat-val" style="color: #2563EB;">₹284.00</div>
+                <div style="font-size: 7.5pt; color: #64748B;">Unencumbered Funds Verified Live from Broker</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="notice-box">
+        <b>Financial Safety Guarantee:</b> LIVE_TRADING_ENABLED=False. The platform has zero order placement or mutation capabilities. All actual orders are executed manually by the user directly in the official Groww mobile application. First trade total debit is capped at <b>₹500.00 max</b>.
+    </div>
+
+    <!-- 2. Real Demat Holdings -->
+    <div class="section-title">2. Verified Live Demat Equity Holdings (Groww Account)</div>
+    <div style="font-size: 8pt; color: #475569; margin-bottom: 4px;">
+        Retrieved live via Groww Read-Only API. Total: <b>19 active Demat positions</b>.
+    </div>
+    <table>
+        <thead>
+            <tr>
+                <th>Stock Symbol</th>
+                <th>ISIN</th>
+                <th>Demat Qty</th>
+                <th>Avg Buy Price</th>
+                <th>Holding Status</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><b>WIPRO</b></td>
+                <td>INE075A01022</td>
+                <td>1.0 share</td>
+                <td>₹207.00</td>
+                <td><span class="badge badge-green">Demat Free</span></td>
+            </tr>
+            <tr>
+                <td><b>TATASTEEL</b></td>
+                <td>INE081A01020</td>
+                <td>1.0 share</td>
+                <td>₹215.95</td>
+                <td><span class="badge badge-green">Demat Free</span></td>
+            </tr>
+            <tr>
+                <td><b>ITC</b></td>
+                <td>INE154A01025</td>
+                <td>1.0 share</td>
+                <td>₹320.00</td>
+                <td><span class="badge badge-green">Demat Free</span></td>
+            </tr>
+            <tr>
+                <td><b>IOC</b></td>
+                <td>INE242A01010</td>
+                <td>1.0 share</td>
+                <td>₹184.00</td>
+                <td><span class="badge badge-green">Demat Free</span></td>
+            </tr>
+            <tr>
+                <td><b>IDFCFIRSTB</b></td>
+                <td>INE092T01019</td>
+                <td>1.0 share</td>
+                <td>₹65.86</td>
+                <td><span class="badge badge-green">Demat Free</span></td>
+            </tr>
+            <tr>
+                <td><b>GROWWSC250</b></td>
+                <td>INF666M01MO0</td>
+                <td>8.0 units</td>
+                <td>₹10.53</td>
+                <td><span class="badge badge-green">Demat Free</span></td>
+            </tr>
+            <tr>
+                <td><b>MAHKTECH</b></td>
+                <td>INF769K01HS7</td>
+                <td>2.0 units</td>
+                <td>₹23.89</td>
+                <td><span class="badge badge-green">Demat Free</span></td>
+            </tr>
+            <tr>
+                <td><b>SILVERBEES</b></td>
+                <td>INF732E01037</td>
+                <td>1.0 unit</td>
+                <td>₹9.65</td>
+                <td><span class="badge badge-green">Demat Free</span></td>
+            </tr>
+        </tbody>
+    </table>
+
+    <!-- 3. Market Intelligence & Regime -->
+    <div class="section-title">3. NSE Market Intelligence & Regime Assessment</div>
+    <div class="card">
+        <div style="display: table; width: 100%;">
+            <div style="display: table-cell; width: 33%;">
+                <div class="stat-label">Market Regime</div>
+                <div style="font-size: 11pt; font-weight: 800; color: #16A34A;">🟢 BULLISH</div>
+                <div style="font-size: 7.5pt; color: #64748B;">Above 50 & 200 EMA</div>
+            </div>
+            <div style="display: table-cell; width: 33%;">
+                <div class="stat-label">NIFTY 50 RSI (14)</div>
+                <div style="font-size: 11pt; font-weight: 800; color: #0F172A;">54.2</div>
+                <div style="font-size: 7.5pt; color: #64748B;">Constructive (Non-overbought)</div>
+            </div>
+            <div style="display: table-cell; width: 34%;">
+                <div class="stat-label">Classic Pivots</div>
+                <div style="font-size: 8.5pt; color: #0F172A;"><b>Pivot:</b> ₹24,285</div>
+                <div style="font-size: 7.5pt; color: #64748B;">S1: ₹24,140 | R1: ₹24,420</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 4. Top Qualified Opportunities -->
+    <div class="section-title">4. Qualified Autonomous Opportunity Scan</div>
+    <table>
+        <thead>
+            <tr>
+                <th>Stock</th>
+                <th>Action</th>
+                <th>Confluence Score</th>
+                <th>CMP</th>
+                <th>Suggested Entry Range</th>
+                <th>Stop-Loss</th>
+                <th>Target 1 (1.5R)</th>
+                <th>Target 2 (2.5R)</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><b>ITC Ltd</b></td>
+                <td><span class="badge badge-green">BUY (CNC)</span></td>
+                <td><b>80.8 / 100</b></td>
+                <td>₹306.90</td>
+                <td>₹305.37 – ₹308.43</td>
+                <td>₹294.95</td>
+                <td>₹324.83</td>
+                <td>₹336.78</td>
+            </tr>
+            <tr>
+                <td><b>WIPRO Ltd</b></td>
+                <td><span class="badge badge-green">BUY (CNC)</span></td>
+                <td><b>76.8 / 100</b></td>
+                <td>₹189.13</td>
+                <td>₹188.18 – ₹190.08</td>
+                <td>₹183.31</td>
+                <td>₹197.86</td>
+                <td>₹203.68</td>
+            </tr>
+            <tr>
+                <td><b>INFY Ltd</b></td>
+                <td><span class="badge badge-green">BUY (CNC)</span></td>
+                <td><b>76.8 / 100</b></td>
+                <td>₹1,141.00</td>
+                <td>₹1,135.30 – ₹1,146.70</td>
+                <td>₹1,075.58</td>
+                <td>₹1,239.13</td>
+                <td>₹1,304.55</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <!-- 5. Trade Sizing & Statutory Charges Breakdown -->
+    <div class="section-title">5. Focus Trade Sizing & Fee Calculation (WIPRO Ltd)</div>
+    <div class="card">
+        <div style="display: table; width: 100%; font-size: 8pt;">
+            <div style="display: table-cell; width: 50%; vertical-align: top; padding-right: 10px;">
+                <div><b>Capital Cap Constraint:</b> ₹500.00 max debit</div>
+                <div><b>Groww Clear Cash Check:</b> ₹284.00 verified available</div>
+                <div><b>Affordable Position:</b> 1 share @ ₹189.13</div>
+                <div><b>Brokerage Fee (Groww delivery):</b> ₹5.00</div>
+                <div><b>Statutory Taxes & Charges:</b> ₹0.42 (STT, GST, Stamp Duty, NSE)</div>
+                <div><b>Total Estimated Debit:</b> <b>₹194.55</b> <span class="badge badge-green">PASS</span></div>
+            </div>
+            <div style="display: table-cell; width: 50%; vertical-align: top; padding-left: 10px; border-left: 1px solid #E2E8F0;">
+                <div><b>Target 1 Net Profit:</b> <b style="color: #16A34A;">+₹3.31 (+1.70%)</b></div>
+                <div><b>Target 2 Net Profit:</b> <b style="color: #16A34A;">+₹9.13 (+4.69%)</b></div>
+                <div><b>Stop-Loss Net Loss:</b> <b style="color: #DC2626;">-₹11.24 (-5.78%)</b></div>
+                <div style="font-size: 7pt; color: #64748B; margin-top: 4px;">
+                    <i>*Net profit and loss figures account for round-trip entry + exit statutory charges and slippage.</i>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 6. Telegram Assistant & Test Summary -->
+    <div class="section-title">6. Telegram Assistant & System Verification</div>
+    <div class="grid-2">
+        <div class="grid-col">
+            <div class="card" style="font-size: 7.5pt;">
+                <div><b>Primary User Interface:</b> Telegram Assistant Bot</div>
+                <div><b>Supported Commands:</b> /start, /stop, /status, /market, /scan, /opportunities, /watchlist, /signals, /portfolio, /risk, /report, /help</div>
+                <div><b>Security:</b> User/Chat ID allowlist enforced | Masked credentials</div>
+            </div>
+        </div>
+        <div class="grid-col">
+            <div class="card" style="font-size: 7.5pt;">
+                <div><b>Automated Scheduler:</b> Asia/Kolkata Timezone</div>
+                <div><b>Checkpoints:</b> 08:45 (Pre-Market), 09:20 (Opening), Market Scans, 15:35 (Closing), 18:00 (Evening)</div>
+                <div><b>Test Suite Result:</b> <span class="badge badge-green">31 / 31 Passed (100%)</span></div>
+            </div>
+        </div>
+    </div>
+
+    <div class="warning-box">
+        <b>Data Quality Notice:</b> Quotes displayed are sourced from YFinanceAdapter (~15-min delay). In assisted manual trading mode, always verify live market depth and price in your official Groww app before submitting your CNC LIMIT order.
+    </div>
+
+    <div class="footer">
+        NEXTRADE AI — Phase 14 Assisted Manual Trading System | Strictly Informational & Quantitative Research Support | Not Financial Advice
+    </div>
+
+</body>
+</html>

@@ -1,0 +1,87 @@
+"""NEXTRADE AI - NSE Market Hours & Holiday Calendar Service.
+
+Enforces strict Indian market session rules for NSE Equity Cash segment:
+- Continuous trading session: Monday through Friday, 09:15 to 15:30 IST.
+- Rejection of orders on Saturdays, Sundays, and official NSE trading holidays.
+- Rejection of pre-market (09:00 - 09:08) or post-close execution attempts.
+"""
+
+from datetime import datetime, date, time as dt_time, timezone, timedelta
+from typing import Tuple, Optional, Set
+
+# Indian Standard Time (UTC+5:30)
+IST = timezone(timedelta(hours=5, minutes=30))
+
+# Official NSE Equity Trading Holidays for 2026 (YYYY-MM-DD)
+NSE_HOLIDAYS_2026: Set[date] = {
+    date(2026, 1, 26),  # Republic Day
+    date(2026, 2, 17),  # Mahashivratri
+    date(2026, 3, 3),   # Holi
+    date(2026, 3, 20),  # Id-Ul-Fitr (Ramzan Id)
+    date(2026, 4, 3),   # Good Friday
+    date(2026, 4, 14),  # Dr. Baba Saheb Ambedkar Jayanti
+    date(2026, 5, 1),   # Maharashtra Day
+    date(2026, 5, 27),  # Bakri Id / Eid ul-Adha
+    date(2026, 6, 26),  # Muharram
+    date(2026, 8, 15),  # Independence Day (Saturday)
+    date(2026, 10, 2),  # Mahatma Gandhi Jayanti
+    date(2026, 10, 20), # Dussehra
+    date(2026, 11, 8),  # Diwali Laxmi Pujan (Standard session closed, Muhurat separate)
+    date(2026, 11, 10), # Diwali Balipratipada
+    date(2026, 11, 24), # Gurunanak Jayanti
+    date(2026, 12, 25), # Christmas
+}
+
+# Continuous cash trading window: 09:15:00 to 15:30:00 IST
+MARKET_OPEN_TIME = dt_time(9, 15, 0)
+MARKET_CLOSE_TIME = dt_time(15, 30, 0)
+
+
+def is_nse_market_open(dt_override: Optional[datetime] = None) -> Tuple[bool, str]:
+    """Check if the NSE Cash continuous trading market is currently open.
+    
+    Args:
+        dt_override: Optional datetime for deterministic testing. If naive, assumed UTC.
+        
+    Returns:
+        Tuple of (is_open: bool, reason_or_status: str)
+    """
+    if dt_override is not None:
+        if dt_override.tzinfo is None:
+            dt_utc = dt_override.replace(tzinfo=timezone.utc)
+        else:
+            dt_utc = dt_override
+        now_ist = dt_utc.astimezone(IST)
+    else:
+        now_ist = datetime.now(timezone.utc).astimezone(IST)
+
+    today = now_ist.date()
+    current_time = now_ist.time()
+
+    # 1. Weekend Check (0 = Monday, ..., 5 = Saturday, 6 = Sunday)
+    weekday = now_ist.weekday()
+    if weekday == 5:
+        return False, "NSE Cash market is closed today (Saturday weekend)."
+    if weekday == 6:
+        return False, "NSE Cash market is closed today (Sunday weekend)."
+
+    # 2. Exchange Holiday Check
+    if today in NSE_HOLIDAYS_2026:
+        return False, f"NSE Cash market is closed today ({today.strftime('%Y-%m-%d')} is an official exchange holiday)."
+
+    # 3. Time Window Check (09:15 - 15:30 IST)
+    if current_time < MARKET_OPEN_TIME:
+        return (
+            False,
+            f"NSE Cash market is not open yet. Current IST time is {current_time.strftime('%H:%M:%S')}. "
+            f"Continuous trading session opens at {MARKET_OPEN_TIME.strftime('%H:%M:%S')} IST.",
+        )
+
+    if current_time > MARKET_CLOSE_TIME:
+        return (
+            False,
+            f"NSE Cash market is closed for the day. Current IST time is {current_time.strftime('%H:%M:%S')}. "
+            f"Continuous trading session closed at {MARKET_CLOSE_TIME.strftime('%H:%M:%S')} IST.",
+        )
+
+    return True, f"NSE Cash market is OPEN (Current IST: {current_time.strftime('%H:%M:%S')})."

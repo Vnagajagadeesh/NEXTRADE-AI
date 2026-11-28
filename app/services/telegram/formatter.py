@@ -1,0 +1,602 @@
+"""NEXTRADE AI - Telegram Message Formatter.
+
+Generates beautifully formatted, clean HTML messages for Telegram.
+Adheres strictly to the comprehensive stock recommendation format:
+- Transparent data attribution and timestamps
+- Exact levels (Entry, SL, T1, T2)
+- ₹500 capital debit cap and statutory charges calculation
+- Net profit/loss after all official Groww delivery fees
+- No order claims: Explicitly manual execution only.
+"""
+
+from datetime import datetime, timezone
+from decimal import Decimal
+from typing import Dict, Any, List, Optional
+import html
+
+
+def escape_html(text: Any) -> str:
+    """Escape special HTML characters."""
+    if text is None:
+        return ""
+    return html.escape(str(text))
+
+
+class TelegramFormatter:
+    """Formats project data models and engine responses into Telegram HTML messages."""
+
+    @staticmethod
+    def format_start(authorized: bool, chat_id: str, first_name: str = "Trader") -> str:
+        """Format /start response."""
+        if not authorized:
+            return (
+                f"👋 Hello <b>{escape_html(first_name)}</b>!\n\n"
+                "⛔ <b>Access Denied: Private Trading Assistant</b>\n\n"
+                f"Your Telegram Chat ID is: <code>{chat_id}</code>\n\n"
+                "This assistant is configured for private use only. To authorize your account, "
+                f"set <code>TELEGRAM_CHAT_ID={chat_id}</code> in your NEXTRADE AI environment."
+            )
+
+        return (
+            f"👋 Welcome to <b>NEXTRADE AI</b>, {escape_html(first_name)}!\n\n"
+            "🤖 <b>Autonomous Research & Trading Decision Assistant</b>\n"
+            "I provide real-time NSE market intelligence, quantitative stock research, "
+            "risk-managed trade plans, and disciplined execution alerts.\n\n"
+            "🛡️ <b>Strict Safety Policy:</b>\n"
+            "• Manual execution only through your official Groww app\n"
+            "• ₹500.00 maximum first-trade total debit ceiling\n"
+            "• NSE equity CNC delivery only (No F&O, leverage, or shorting)\n"
+            "• All fees (brokerage, STT, GST, stamp duty) calculated up-front\n\n"
+            "<b>Quick Commands:</b>\n"
+            "• /status — System health & feeds\n"
+            "• /market — NSE regime, pivots & breadth\n"
+            "• /scan — Scan configured NSE universe\n"
+            "• /opportunities — Qualified setups ranked\n"
+            "• /signals — Active buy/sell/wait setups\n"
+            "• /portfolio — Real Groww cash & holdings\n"
+            "• /risk — Active risk limits & capital safeguards\n"
+            "• /analyse WIPRO — Deep-dive stock research\n"
+            "• /report — Comprehensive daily intelligence\n"
+            "• /help — Full command guide\n\n"
+            "<i>Type any command or /help to explore.</i>"
+        )
+
+    @staticmethod
+    def format_help() -> str:
+        """Format /help command guide."""
+        return (
+            "📖 <b>NEXTRADE AI — Command Guide</b>\n\n"
+            "<b>Market & Universe:</b>\n"
+            "• <code>/market</code> — NIFTY 50 trend, regime, breadth & pivots\n"
+            "• <code>/watchlist</code> — Tracked liquid NSE equities watchlist\n"
+            "• <code>/scan</code> — Scan configured NSE universe\n"
+            "• <code>/opportunities</code> (or <code>/topstocks</code>) — Current qualified setups ranked by confluence\n"
+            "• <code>/analyse SYMBOL</code> — Detailed fundamental & technical research (e.g. <code>/analyse INFY</code>)\n\n"
+            "<b>Signals & Decision Support:</b>\n"
+            "• <code>/signals</code> — Active recommendations (BUY, SELL, HOLD, WAIT) with exact levels & net charges\n"
+            "• <code>/report</code> — Latest comprehensive intelligence & executive summary\n\n"
+            "<b>Broker & Financials:</b>\n"
+            "• <code>/portfolio</code> — Live Groww wallet balance & demat holdings (Read-Only)\n"
+            "• <code>/risk</code> — Active safety rules, ₹500 debit limit & CNC restrictions\n\n"
+            "<b>System & Notifications:</b>\n"
+            "• <code>/status</code> — System health, data feed & broker session status\n"
+            "• <code>/stop</code> — Stop automated notifications\n"
+            "• <code>/resume</code> (or <code>/start</code>) — Resume automated notifications\n\n"
+            "<i>Note: All trade recommendations are strictly for manual execution in the official Groww app.</i>"
+        )
+
+    @staticmethod
+    def format_market_intelligence(intel: Dict[str, Any]) -> str:
+        """Format /market intelligence output."""
+        regime = intel.get("regime", "UNCERTAIN")
+        regime_icon = {
+            "BULLISH": "🟢",
+            "BEARISH": "🔴",
+            "SIDEWAYS": "🟡",
+            "HIGH VOLATILITY": "⚡",
+            "UNCERTAIN": "⚪",
+        }.get(regime, "⚪")
+
+        bench = intel.get("benchmark_symbol", "^NSEI")
+        cmp = intel.get("current_price")
+        chg = intel.get("change_percent", 0.0)
+        chg_sign = "+" if chg >= 0 else ""
+        chg_icon = "📈" if chg >= 0 else "📉"
+
+        cmp_str = f"₹{cmp:,.2f}" if cmp is not None else "Unavailable"
+        rsi = intel.get("rsi_14")
+        rsi_str = f"{rsi:.1f}" if rsi is not None else "N/A"
+        atr_pct = intel.get("atr_percent")
+        atr_str = f"{atr_pct:.2f}%" if atr_pct is not None else "N/A"
+
+        ema_20 = intel.get("ema_20")
+        ema_50 = intel.get("ema_50")
+        ema_200 = intel.get("ema_200")
+        ema_str = f"20: {ema_20:,.0f} | 50: {ema_50:,.0f}" if (ema_20 and ema_50) else "N/A"
+        if ema_200:
+            ema_str += f" | 200: {ema_200:,.0f}"
+
+        # Pivots
+        pivot = intel.get("pivot_point")
+        pivot_str = f"₹{pivot:,.1f}" if pivot else "N/A"
+        s_levels = intel.get("support_levels", [])
+        r_levels = intel.get("resistance_levels", [])
+        s_str = ", ".join(f"₹{s:,.0f}" for s in s_levels) if s_levels else "N/A"
+        r_str = ", ".join(f"₹{r:,.0f}" for r in r_levels) if r_levels else "N/A"
+
+        # Breadth
+        breadth = intel.get("market_breadth", {})
+        adv = breadth.get("advances", 0)
+        dec = breadth.get("declines", 0)
+        abv_50 = breadth.get("stocks_above_50_ema_pct")
+        abv_50_str = f"{abv_50:.1f}%" if abv_50 is not None else "N/A"
+
+        # Sectors
+        sectors = intel.get("sector_rankings", [])
+        top_sec = ", ".join(s.get("sector", "") for s in sectors[:2]) if sectors else "N/A"
+        lag_sec = ", ".join(s.get("sector", "") for s in sectors[-2:]) if len(sectors) >= 2 else "N/A"
+
+        data_src = intel.get("data_source", "yfinance")
+        timestamp = intel.get("retrieved_at_utc", "")
+        if timestamp:
+            timestamp = timestamp.split(".")[0].replace("T", " ") + " UTC"
+
+        return (
+            f"📊 <b>NSE MARKET INTELLIGENCE</b>\n"
+            f"━━━━━━━━━━━━━━━━━━━\n"
+            f"<b>Regime:</b> {regime_icon} <b>{regime}</b>\n"
+            f"<b>Reason:</b> <i>{escape_html(intel.get('regime_reason', ''))}</i>\n\n"
+            f"<b>{bench}:</b> {cmp_str} ({chg_icon} {chg_sign}{chg:.2f}%)\n"
+            f"<b>RSI (14):</b> {rsi_str} | <b>ATR:</b> {atr_str}\n"
+            f"<b>EMAs:</b> {ema_str}\n\n"
+            f"🎯 <b>Key Pivot Levels:</b>\n"
+            f"• Pivot: {pivot_str}\n"
+            f"• Support: {s_str}\n"
+            f"• Resistance: {r_str}\n\n"
+            f"📈 <b>Market Breadth & Sectors:</b>\n"
+            f"• Advances: {adv} | Declines: {dec}\n"
+            f"• Above 50 EMA: {abv_50_str}\n"
+            f"• Leading: {escape_html(top_sec)}\n"
+            f"• Lagging: {escape_html(lag_sec)}\n\n"
+            f"🔍 <i>Data Source: {escape_html(data_src)} ({escape_html(timestamp)})</i>"
+        )
+
+    @staticmethod
+    def format_top_stocks(opportunities: List[Dict[str, Any]], market_regime: str = "UNKNOWN") -> str:
+        """Format /topstocks output."""
+        if not opportunities:
+            return (
+                f"🔍 <b>TOP QUALIFIED OPPORTUNITIES</b>\n"
+                f"━━━━━━━━━━━━━━━━━━━\n"
+                f"Market Regime: <b>{market_regime}</b>\n\n"
+                "ℹ️ No setups currently satisfy strict multi-factor criteria.\n"
+                "NEXTRADE AI enforces disciplined filters (Score >= 70, R:R >= 1.5).\n"
+                "<i>Action: WAIT for higher-conviction opportunities.</i>"
+            )
+
+        lines = [
+            "🏆 <b>TOP QUALIFIED OPPORTUNITIES (NSE)</b>",
+            "━━━━━━━━━━━━━━━━━━━",
+            f"Market Regime: <b>{market_regime}</b>",
+            "<i>Ranked by confluence of Technical, Fundamental & Regime evidence</i>\n",
+        ]
+
+        for i, opp in enumerate(opportunities[:5], 1):
+            sym = opp.get("symbol", "")
+            comp = opp.get("company_name", sym)
+            score = opp.get("composite_score", 0.0)
+            decision = opp.get("decision", "WAIT")
+            cmp = opp.get("current_price")
+            if cmp is None:
+                cmp = opp.get("market_price")
+
+            # CRITICAL SAFETY GATE: Missing/Zero CMP cannot be BUY
+            if cmp is None or not isinstance(cmp, (int, float)) or cmp <= 0:
+                cmp_str = "UNAVAILABLE"
+                decision = "WAIT"
+                badge = "⚪ WAIT (DATA UNAVAILABLE)"
+                rr_str = "N/A"
+            else:
+                cmp_str = f"₹{cmp:,.2f}"
+                rr = opp.get("risk_reward_ratio")
+                rr_str = f"{rr:.2f}" if (rr is not None and rr > 0) else "N/A"
+                if decision == "BUY":
+                    badge = "🟢 BUY"
+                elif decision == "SELL":
+                    badge = "🔴 SELL"
+                else:
+                    badge = "⚪ WAIT"
+
+            data_qual = opp.get("data_quality", "DELAYED")
+            is_live = bool(opp.get("is_live_price", False))
+            qual_label = " <i>[LIVE]</i>" if is_live else " <i>[DELAYED/RESEARCH ONLY]</i>"
+
+            lines.append(
+                f"<b>{i}. {sym}</b> — {escape_html(comp)}\n"
+                f"   • Action: {badge} | Score: <b>{score:.1f}/100</b>\n"
+                f"   • CMP: {cmp_str}{qual_label} | R:R: <b>{rr_str}</b>\n"
+                f"   • Key Reason: <i>{escape_html(opp.get('decision_reason', ''))}</i>\n"
+            )
+
+        lines.append("💡 <i>Use <code>/analyse SYMBOL</code> for complete evidence breakdown.</i>")
+        return "\n".join(lines)
+
+    @staticmethod
+    def format_stock_research(symbol: str, res: Dict[str, Any]) -> str:
+        """Format /analyse SYMBOL research report."""
+        if res.get("status") == "INSUFFICIENT_DATA":
+            return (
+                f"⚠️ <b>RESEARCH REPORT: {escape_html(symbol)}</b>\n\n"
+                f"Could not retrieve complete market data for symbol <code>{escape_html(symbol)}</code>.\n"
+                "Please verify that this is a valid NSE-listed stock symbol."
+            )
+
+        comp = res.get("company_name", symbol)
+        sector = res.get("sector", "Diversified")
+        cmp = res.get("current_price")
+        if cmp is None:
+            cmp = res.get("market_price")
+        cmp_str = f"₹{cmp:,.2f}" if (cmp is not None and isinstance(cmp, (int, float)) and cmp > 0) else "UNAVAILABLE"
+        chg = res.get("change_percent", 0.0)
+        chg_sign = "+" if chg >= 0 else ""
+
+        # Scores
+        comp_score = res.get("composite_score", 0.0)
+        tech_score = res.get("technical_score", 0.0)
+        fund_score = res.get("fundamental_score", 0.0)
+
+        # Technicals
+        tech = res.get("technicals", {})
+        rsi = tech.get("rsi_14")
+        rsi_str = f"{rsi:.1f}" if rsi is not None else "N/A"
+        trend = tech.get("trend_status", "UNKNOWN")
+        ema_20 = tech.get("ema_20")
+        ema_50 = tech.get("ema_50")
+        ema_200 = tech.get("ema_200")
+        ema_str = f"20: {ema_20:,.1f} | 50: {ema_50:,.1f}" if (ema_20 and ema_50) else "N/A"
+        if ema_200:
+            ema_str += f" | 200: {ema_200:,.1f}"
+
+        # Fundamentals
+        fund = res.get("fundamentals", {})
+        pe = fund.get("pe_ratio")
+        pe_str = f"{pe:.1f}" if pe is not None else "N/A"
+        pb = fund.get("price_to_book")
+        pb_str = f"{pb:.2f}" if pb is not None else "N/A"
+        roe = fund.get("roe")
+        roe_str = f"{roe * 100:.1f}%" if roe is not None else "N/A"
+        de = fund.get("debt_to_equity")
+        de_str = f"{de:.1f}" if de is not None else "N/A"
+        margin = fund.get("profit_margins")
+        margin_str = f"{margin * 100:.1f}%" if margin is not None else "N/A"
+
+        # News
+        news_items = res.get("news", [])
+        news_str = ""
+        if news_items:
+            recent_titles = [f"• {escape_html(n.get('title', ''))}" for n in news_items[:2]]
+            news_str = "\n<b>Recent Headlines:</b>\n" + "\n".join(recent_titles) + "\n"
+
+        src = res.get("data_source", "yfinance")
+        timestamp = res.get("retrieved_at_utc", "")
+        if timestamp:
+            timestamp = timestamp.split(".")[0].replace("T", " ") + " UTC"
+
+        return (
+            f"🔬 <b>STOCK RESEARCH: {escape_html(symbol)}</b>\n"
+            f"<b>Company:</b> {escape_html(comp)} ({escape_html(sector)})\n"
+            f"━━━━━━━━━━━━━━━━━━━\n"
+            f"<b>CMP:</b> {cmp_str} ({chg_sign}{chg:.2f}%)\n"
+            f"<b>Composite Score:</b> <b>{comp_score:.1f}/100</b>\n"
+            f"(Technicals: {tech_score:.1f} | Fundamentals: {fund_score:.1f})\n\n"
+            f"📈 <b>Technical Indicators:</b>\n"
+            f"• Trend: <b>{trend}</b>\n"
+            f"• RSI (14): {rsi_str}\n"
+            f"• EMAs: {ema_str}\n\n"
+            f"🏛️ <b>Fundamental Health:</b>\n"
+            f"• P/E Ratio: {pe_str} | P/B Ratio: {pb_str}\n"
+            f"• Return on Equity (ROE): {roe_str}\n"
+            f"• Debt-to-Equity: {de_str}\n"
+            f"• Net Profit Margin: {margin_str}\n"
+            f"{news_str}\n"
+            f"🔍 <i>Data Source: {escape_html(src)} ({escape_html(timestamp)})</i>"
+        )
+
+    @staticmethod
+    def format_recommendation(rec: Dict[str, Any], plan: Optional[Dict[str, Any]] = None) -> str:
+        """Format an actionable stock recommendation complying strictly with Requirement 4."""
+        symbol = rec.get("symbol", "")
+        comp = rec.get("company_name", symbol)
+        decision = rec.get("decision", "WAIT")
+
+        cmp = rec.get("current_price")
+        if cmp is None:
+            cmp = rec.get("market_price")
+
+        # CRITICAL SAFETY GATE: Missing, zero, or negative price CANNOT form a BUY signal
+        if cmp is None or not isinstance(cmp, (int, float)) or cmp <= 0:
+            return (
+                f"🎯 <b>RECOMMENDATION: {escape_html(symbol)}</b>\n"
+                f"<b>Company:</b> {escape_html(comp)}\n"
+                f"━━━━━━━━━━━━━━━━━━━\n"
+                f"<b>Action:</b> <b>⚪ WAIT — DATA UNAVAILABLE</b>\n"
+                f"<b>Status:</b> <i>REJECTED (Missing or Unverified Market Price)</i>\n\n"
+                f"• CMP: <b>UNAVAILABLE / UNVERIFIED</b>\n"
+                f"• Decision Reason: <i>Trade setup rejected. Real-time market price is unavailable. Fabricating zero or unverified prices is strictly prohibited.</i>\n\n"
+                f"⚠️ <b>MANUAL EXECUTION ONLY:</b>\n"
+                f"<i>Please verify live market depth directly in your official Groww app. NEXTRADE AI never submits or mutates broker orders.</i>"
+            )
+
+        cmp = float(cmp)
+        source = rec.get("price_source", "yfinance")
+        is_live = bool(rec.get("is_live_price", False) or "live" in str(source).lower())
+        feed_label = "🟢 LIVE REAL-TIME" if is_live else "⚠️ DELAYED/EOD (~15m delay)"
+        exec_label = "Actionable Setup" if is_live else "RESEARCH ONLY (Check Live Price in Groww)"
+
+        sl = rec.get("stop_loss")
+        t1 = rec.get("target_1")
+        t2 = rec.get("target_2")
+        rr = rec.get("risk_reward_ratio")
+
+        # Levels validation: reject BUY if levels or R:R are invalid
+        levels_valid = (
+            sl is not None and isinstance(sl, (int, float)) and sl > 0 and sl < cmp
+            and t1 is not None and isinstance(t1, (int, float)) and t1 > cmp
+            and t2 is not None and isinstance(t2, (int, float)) and t2 > t1
+            and rr is not None and isinstance(rr, (int, float)) and rr >= 1.50
+        )
+
+        if decision == "BUY" and not levels_valid:
+            decision = "WAIT"
+            exec_label = "REJECTED (Non-viable Risk/Reward or invalid Stop-Loss)"
+
+        badge = {
+            "BUY": "🟢 BUY (CNC Delivery)",
+            "SELL": "🔴 SELL (Exit Existing Holdings Only)",
+            "HOLD": "🟡 HOLD",
+            "WAIT": "⚪ WAIT",
+        }.get(decision, "⚪ WAIT")
+
+        held_qty = rec.get("existing_holding_qty", 0)
+        if decision == "SELL" and held_qty > 0:
+            badge = f"🔴 SELL (Exit {held_qty} shares held in Demat)"
+        elif decision == "SELL":
+            badge = "🔴 SELL (Demat Exit Only)"
+
+        ts = rec.get("created_at") or rec.get("created_at_utc") or rec.get("price_timestamp_utc") or ""
+        if ts:
+            ts = str(ts).split(".")[0].replace("T", " ") + " UTC"
+
+        entry_range = rec.get("suggested_entry_range")
+        if (
+            entry_range
+            and isinstance(entry_range, (list, tuple))
+            and len(entry_range) == 2
+            and entry_range[0] is not None
+            and entry_range[1] is not None
+            and entry_range[0] > 0
+            and entry_range[1] > 0
+        ):
+            entry_str = f"₹{entry_range[0]:,.2f} – ₹{entry_range[1]:,.2f}"
+        else:
+            entry_str = f"₹{cmp:,.2f}"
+
+        sl_str = f"₹{sl:,.2f}" if (sl is not None and sl > 0) else "N/A"
+        t1_str = f"₹{t1:,.2f}" if (t1 is not None and t1 > 0) else "N/A"
+        t2_str = f"₹{t2:,.2f}" if (t2 is not None and t2 > 0) else "N/A"
+        rr_str = f"{rr:.2f}" if (rr is not None and rr > 0) else "N/A"
+
+        holding = rec.get("expected_holding_period", "1-4 weeks (CNC Delivery)")
+        expiry = rec.get("recommendation_expiry_date", "End of Week")
+
+        # Plan / Sizing details under ₹500 cap
+        qty_str = "0 shares"
+        debit_str = "N/A"
+        charges_str = "N/A"
+        net_t1_str = "N/A"
+        net_t2_str = "N/A"
+        net_sl_str = "N/A"
+        gross_t1_str = "N/A"
+        gross_t2_str = "N/A"
+        fund_status = "Not evaluated"
+
+        if plan and plan.get("status") == "PLAN_GENERATED":
+            qty = plan.get("quantity", 0)
+            qty_str = f"{qty} share{'s' if qty != 1 else ''}"
+            debit = plan.get("total_estimated_debit", 0.0)
+            debit_str = f"₹{debit:,.2f}"
+            entry_chg = plan.get("entry_charges", {}).get("total_charges", 0.0)
+            charges_str = f"₹{entry_chg:,.2f}"
+            t1_proj = plan.get("target_1_projection", {})
+            t2_proj = plan.get("target_2_projection", {})
+            sl_proj = plan.get("stop_loss_projection", {})
+
+            gross_t1 = t1_proj.get("gross_profit", 0.0)
+            gross_t2 = t2_proj.get("gross_profit", 0.0)
+            gross_t1_str = f"+₹{gross_t1:,.2f}"
+            gross_t2_str = f"+₹{gross_t2:,.2f}"
+
+            net_t1 = t1_proj.get("net_profit", 0.0)
+            net_t1_pct = t1_proj.get("net_return_percent", 0.0)
+            net_t1_str = f"+₹{net_t1:,.2f} (+{net_t1_pct:.1f}%)"
+
+            net_t2 = t2_proj.get("net_profit", 0.0)
+            net_t2_pct = t2_proj.get("net_return_percent", 0.0)
+            net_t2_str = f"+₹{net_t2:,.2f} (+{net_t2_pct:.1f}%)"
+
+            net_sl = sl_proj.get("net_loss", 0.0)
+            net_sl_pct = sl_proj.get("net_loss_percent", 0.0)
+            net_sl_str = f"-₹{abs(net_sl):,.2f} ({net_sl_pct:.1f}%)"
+            fund_status = plan.get("funds_status", "VERIFIED")
+        elif plan and plan.get("status") == "BLOCKED_FUNDS_UNAVAILABLE":
+            fund_status = "⚠️ Groww cash unverified — Action blocked"
+
+        # Evidence
+        tech_reason = rec.get("technical_reasoning", "Setup meets technical criteria")
+        fund_reason = rec.get("fundamental_reasoning", "Adequate financial health")
+        invalidating = rec.get("invalidating_conditions", "Daily close below Stop-Loss")
+        risks = rec.get("risks", "Broad market correction or unexpected earnings shock")
+
+        output = [
+            f"🎯 <b>RECOMMENDATION: {escape_html(symbol)}</b>",
+            f"<b>Company:</b> {escape_html(comp)}",
+            f"━━━━━━━━━━━━━━━━━━━",
+            f"<b>Action:</b> <b>{badge}</b>",
+            f"<b>Status:</b> <i>{exec_label}</i>",
+            f"<b>CMP:</b> ₹{cmp:,.2f} <i>({feed_label} @ {escape_html(ts)})</i>\n",
+            f"📍 <b>Price Levels:</b>",
+            f"• Entry Range: <b>{entry_str}</b>",
+            f"• Stop-Loss: <b>{sl_str}</b>",
+            f"• Target 1 (1.5R): <b>{t1_str}</b>",
+            f"• Target 2 (2.5R+): <b>{t2_str}</b>",
+            f"• Risk/Reward Ratio: <b>{rr_str}</b>",
+            f"• Expected Horizon: {escape_html(holding)}\n",
+            f"💰 <b>Capital Sizing & Official Charges (₹500 Cap):</b>",
+            f"• Affordable Qty: <b>{qty_str}</b>",
+            f"• Estimated Total Debit: <b>{debit_str}</b> (incl. ~{charges_str} statutory fees)",
+            f"• Target 1 Profit: Gross {gross_t1_str} | Net <b>{net_t1_str}</b>",
+            f"• Target 2 Profit: Gross {gross_t2_str} | Net <b>{net_t2_str}</b>",
+            f"• Stop-Loss Loss: Net <b>{net_sl_str}</b>",
+            f"• Groww Funds Check: <i>{escape_html(fund_status)}</i>\n",
+            f"🔍 <b>Confluence of Evidence:</b>",
+            f"• Technical: <i>{escape_html(tech_reason)}</i>",
+            f"• Fundamental: <i>{escape_html(fund_reason)}</i>",
+            f"• Invalidation: <i>{escape_html(invalidating)}</i>",
+            f"• Primary Risks: <i>{escape_html(risks)}</i>",
+            f"• Validity Expiry: <i>{escape_html(expiry)}</i>\n",
+            f"⚠️ <b>MANUAL EXECUTION ONLY & PRICE STALENESS NOTICE:</b>",
+            f"<i>All profit figures are estimates after round-trip fees & slippage. Never execute based solely on delayed prices. Review live market depth in your official Groww app. NEXTRADE AI never submits or mutates broker orders.</i>",
+        ]
+
+        return "\n".join(output)
+
+    @staticmethod
+    def format_portfolio(holdings_resp: Dict[str, Any], margin_resp: Dict[str, Any]) -> str:
+        """Format /portfolio response from Groww."""
+        # Available cash
+        margin_status = margin_resp.get("status", "UNAUTHENTICATED")
+        cash_val = margin_resp.get("available_cash")
+        cash_ts = margin_resp.get("retrieved_at_utc", "")
+        if cash_ts:
+            cash_ts = cash_ts.split(".")[0].replace("T", " ") + " UTC"
+
+        if margin_status == "SUCCESS" and cash_val is not None:
+            cash_str = f"₹{cash_val:,.2f}"
+            cash_badge = "✅ Verified Available"
+        elif margin_status == "AUTHENTICATION_FAILED":
+            cash_str = "UNAVAILABLE"
+            cash_badge = "⚠️ Authentication required / Token expired"
+        elif margin_status == "NOT_CONFIGURED":
+            cash_str = "NOT CONFIGURED"
+            cash_badge = "⚠️ Groww API credentials not set"
+        else:
+            cash_str = "UNAVAILABLE"
+            cash_badge = f"⚠️ Status: {margin_status}"
+
+        # Holdings
+        holdings_list = holdings_resp.get("holdings", [])
+        h_status = holdings_resp.get("status", "UNKNOWN")
+
+        holdings_lines = []
+        if holdings_list:
+            for h in holdings_list[:10]:
+                sym = h.get("symbol") or h.get("trading_symbol") or "Stock"
+                qty = h.get("quantity", 0)
+                avg = h.get("avg_price", 0.0)
+                cur = h.get("current_price", avg)
+                pnl = h.get("pnl", 0.0)
+                pnl_sign = "+" if pnl >= 0 else ""
+                holdings_lines.append(f"• <b>{sym}</b>: {qty} shares @ ₹{avg:,.2f} (P&L: {pnl_sign}₹{pnl:,.2f})")
+        else:
+            if h_status == "SUCCESS":
+                holdings_lines.append("<i>No active demat equity holdings found.</i>")
+            else:
+                holdings_lines.append(f"<i>Holdings status: {h_status}</i>")
+
+        return (
+            f"💼 <b>GROWW PORTFOLIO & CASH (READ-ONLY)</b>\n"
+            f"━━━━━━━━━━━━━━━━━━━\n"
+            f"<b>Verified Available Cash:</b> <b>{cash_str}</b>\n"
+            f"<b>Status:</b> {cash_badge}\n"
+            f"<b>Retrieved:</b> {escape_html(cash_ts)}\n\n"
+            f"📦 <b>Demat Holdings:</b>\n"
+            + "\n".join(holdings_lines)
+            + "\n\n<i>Note: Fetched live via Groww Read-Only API. Order execution occurs strictly manually.</i>"
+        )
+
+    @staticmethod
+    def format_risk_limits() -> str:
+        """Format /risk limits output."""
+        return (
+            "🛡️ <b>NEXTRADE AI — FINANCIAL RISK & SAFEGUARDS</b>\n"
+            "━━━━━━━━━━━━━━━━━━━\n"
+            "<b>Strict System Constraints:</b>\n"
+            "• <b>First-Trade Total Debit Cap:</b> ₹500.00 max (Capital + Charges)\n"
+            "• <b>Broker Margin Check:</b> Freshly verified unencumbered cash required\n"
+            "• <b>Product Type:</b> NSE Equity CNC Delivery ONLY\n"
+            "• <b>Prohibited:</b> Intraday, Futures & Options, Margin Leverage, Short-Selling\n"
+            "• <b>Execution:</b> Strictly manual user execution in official Groww app\n\n"
+            "<b>Automated Safeguards:</b>\n"
+            "• <b>LIVE_TRADING_ENABLED:</b> False (Hardcoded safety lock)\n"
+            "• <b>PAPER_TRADING_ENABLED:</b> False (Simulations decommissioned)\n"
+            "• <b>Order Placement API:</b> Permanently disabled / Non-existent\n"
+            "• <b>Fail-Closed Policy:</b> Blocks trade plans if prices or funds are unverified"
+        )
+
+    @staticmethod
+    def format_system_status(status_info: Dict[str, Any]) -> str:
+        """Format /status system health output."""
+        tg_conf = status_info.get("telegram_configured", False)
+        tg_paused = status_info.get("notifications_paused", False)
+        broker_auth = status_info.get("broker_authenticated", False)
+        data_provider = status_info.get("data_provider", "yfinance")
+        scheduler_running = status_info.get("scheduler_active", True)
+        now_ist = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+
+        return (
+            "⚙️ <b>SYSTEM HEALTH & CONNECTIVITY</b>\n"
+            "━━━━━━━━━━━━━━━━━━━\n"
+            f"• <b>Telegram Worker:</b> {'🟢 ACTIVE' if tg_conf else '🟡 UNCONFIGURED'}\n"
+            f"• <b>Notifications:</b> {'⏸️ PAUSED' if tg_paused else '▶️ ACTIVE'}\n"
+            f"• <b>Groww Broker:</b> {'🟢 CONNECTED' if broker_auth else '⚪ NOT AUTHENTICATED'}\n"
+            f"• <b>Data Provider:</b> 🟢 {escape_html(data_provider)}\n"
+            f"• <b>Scheduler:</b> {'🟢 RUNNING' if scheduler_running else '🔴 STOPPED'}\n"
+            f"• <b>Live Trading Lock:</b> 🔒 ENGAGED (Read-Only Mode)\n"
+            f"• <b>Server Time:</b> {now_ist}\n\n"
+            "<i>All quantitative analytics engines are operational.</i>"
+        )
+
+    @staticmethod
+    def format_event_alert(alert_type: str, details: Dict[str, Any]) -> str:
+        """Format real-time event alert."""
+        icon = "🚨"
+        if alert_type == "ENTRY_REACHED":
+            icon = "🎯"
+            title = "ENTRY RANGE REACHED"
+        elif alert_type == "TARGET_REACHED":
+            icon = "🎉"
+            title = "TARGET LEVEL REACHED"
+        elif alert_type == "STOP_LOSS_REACHED":
+            icon = "🛑"
+            title = "STOP-LOSS HIT"
+        elif alert_type == "REGIME_CHANGE":
+            icon = "⚠️"
+            title = "MARKET REGIME CHANGE"
+        elif alert_type == "DATA_WARNING":
+            icon = "⚠️"
+            title = "DATA PROVIDER WARNING"
+        else:
+            title = escape_html(alert_type.replace("_", " "))
+
+        symbol = details.get("symbol", "")
+        message = details.get("message", "")
+        price = details.get("price")
+        price_str = f"CMP: ₹{price:,.2f}" if price else ""
+
+        return (
+            f"{icon} <b>EVENT ALERT: {title}</b>\n"
+            f"━━━━━━━━━━━━━━━━━━━\n"
+            f"{f'<b>Symbol:</b> {escape_html(symbol)} | {price_str}' if symbol else ''}\n"
+            f"<b>Details:</b> <i>{escape_html(message)}</i>\n\n"
+            "<i>Note: Price-level alert only. No broker orders were created or modified.</i>"
+        )

@@ -1,0 +1,38 @@
+# Git & IDE
+.git
+.gitignore
+.vscode
+.idea
+
+# Secrets & Local Configurations
+.env
+.env.*
+!.env.example
+*.secret
+*.pem
+*.key
+
+# Virtual Environments
+venv/
+.venv/
+env/
+ENV/
+
+# Python Bytecode & Cache
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local Databases & Logs
+*.db
+*.sqlite
+*.sqlite3
+data/
+logs/
+*.log
+
+# Scratch & Temporary
+scratch/

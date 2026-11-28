@@ -1,0 +1,303 @@
+"""NEXTRADE AI - Market Intelligence & Regime Engine.
+
+Evaluates the broader Indian stock market (NSE) context:
+- NIFTY 50 and key sector benchmark indices.
+- Market trend and regime detection: BULLISH / BEARISH / SIDEWAYS / HIGH VOLATILITY / UNCERTAIN.
+- Sector relative strength and weakness.
+- Market breadth metrics (% stocks above key EMAs, advance/decline proxy).
+- Volatility (historical volatility, ATR%) and volume profile.
+- Structural support and resistance levels.
+- Explicit data source attribution, timestamps, and freshness guarantees.
+"""
+
+from typing import Dict, Any, List, Optional, Tuple
+from datetime import datetime, timezone
+import logging
+import numpy as np
+import pandas as pd
+
+from app.core.market_data import get_market_data_provider
+from app.core.indicators.technical import TechnicalIndicators
+from app.core.universe.nifty50 import get_nifty50_symbols
+
+logger = logging.getLogger(__name__)
+
+# Sector benchmark representations on NSE
+SECTOR_PROXIES = {
+    "Financial Services": ["HDFCBANK.NS", "ICICIBANK.NS", "SBIN.NS", "KOTAKBANK.NS", "AXISBANK.NS"],
+    "Information Technology": ["TCS.NS", "INFY.NS", "HCLTECH.NS", "WIPRO.NS", "TECHM.NS"],
+    "Automobile": ["TATAMOTORS.NS", "MARUTI.NS", "BAJAJ-AUTO.NS", "EICHERMOT.NS", "HEROMOTOCO.NS"],
+    "Healthcare / Pharma": ["SUNPHARMA.NS", "CIPLA.NS", "DRREDDY.NS", "DIVISLAB.NS", "APOLLOHOSP.NS"],
+    "Consumer Goods / FMCG": ["ITC.NS", "HINDUNILVR.NS", "NESTLEIND.NS", "BRITANNIA.NS", "TATACONSUM.NS"],
+    "Metals & Mining": ["TATASTEEL.NS", "JSWSTEEL.NS", "HINDALCO.NS", "COALINDIA.NS"],
+    "Energy / Oil & Gas": ["RELIANCE.NS", "ONGC.NS", "BPCL.NS", "NTPC.NS", "POWERGRID.NS"],
+}
+
+
+class MarketIntelligenceEngine:
+    """Computes comprehensive NSE market regime, sector momentum, and breadth analytics."""
+
+    def __init__(self, benchmark_symbol: str = "^NSEI"):
+        self.benchmark_symbol = benchmark_symbol
+
+    def get_market_intelligence(
+        self,
+        benchmark_df: Optional[pd.DataFrame] = None,
+        universe_dfs: Optional[Dict[str, pd.DataFrame]] = None,
+    ) -> Dict[str, Any]:
+        """Generate full market intelligence report."""
+        now_utc = datetime.now(timezone.utc)
+        now_iso = now_utc.isoformat()
+
+        # 1. Fetch Benchmark Data
+        provider = get_market_data_provider()
+        if benchmark_df is None:
+            try:
+                benchmark_df = provider.get_historical_data(self.benchmark_symbol, period="6mo", interval="1d")
+            except Exception as e:
+                logger.warning("Could not fetch benchmark %s data: %s", self.benchmark_symbol, e)
+                benchmark_df = pd.DataFrame()
+
+        if benchmark_df.empty or len(benchmark_df) < 20:
+            return {
+                "regime": "UNCERTAIN",
+                "regime_reason": "Insufficient benchmark history to classify market regime.",
+                "benchmark_symbol": self.benchmark_symbol,
+                "current_price": None,
+                "change_percent": 0.0,
+                "support_levels": [],
+                "resistance_levels": [],
+                "sector_rankings": [],
+                "market_breadth": {
+                    "stocks_above_20_ema_pct": None,
+                    "stocks_above_50_ema_pct": None,
+                    "stocks_above_200_ema_pct": None,
+                    "advances": 0,
+                    "declines": 0,
+                },
+                "volatility_status": "UNKNOWN",
+                "volume_status": "UNKNOWN",
+                "retrieved_at_utc": now_iso,
+                "data_source": provider.__class__.__name__,
+                "data_quality": "DEGRADED_NO_BENCHMARK",
+            }
+
+        # 2. Analyze Benchmark Technicals & Regime
+        bench_close = benchmark_df["Close"]
+        current_price = float(bench_close.iloc[-1])
+        prev_price = float(bench_close.iloc[-2]) if len(bench_close) >= 2 else current_price
+        pct_change = round(((current_price - prev_price) / prev_price) * 100, 2)
+
+        ema_20 = TechnicalIndicators.calculate_ema(bench_close, 20).iloc[-1]
+        ema_50 = TechnicalIndicators.calculate_ema(bench_close, 50).iloc[-1]
+        ema_200 = TechnicalIndicators.calculate_ema(bench_close, 200).iloc[-1] if len(bench_close) >= 200 else None
+
+        rsi_14 = TechnicalIndicators.calculate_rsi(bench_close, 14).iloc[-1]
+        atr_14 = TechnicalIndicators.calculate_atr(benchmark_df, 14).iloc[-1]
+
+        atr_pct = (atr_14 / current_price) * 100 if current_price > 0 else 1.0
+
+        # Regime Classification
+        regime, regime_reason = self._classify_regime(
+            current_price=current_price,
+            ema_20=ema_20,
+            ema_50=ema_50,
+            ema_200=ema_200,
+            rsi_14=rsi_14,
+            atr_pct=atr_pct,
+            df=benchmark_df,
+        )
+
+        # Support & Resistance Pivot Points (Classic Pivots from previous candle)
+        prev_candle = benchmark_df.iloc[-2] if len(benchmark_df) >= 2 else benchmark_df.iloc[-1]
+        high_p = float(prev_candle["High"])
+        low_p = float(prev_candle["Low"])
+        close_p = float(prev_candle["Close"])
+        pivot = (high_p + low_p + close_p) / 3.0
+        r1 = round((2 * pivot) - low_p, 2)
+        s1 = round((2 * pivot) - high_p, 2)
+        r2 = round(pivot + (high_p - low_p), 2)
+        s2 = round(pivot - (high_p - low_p), 2)
+
+        # 3. Market Breadth & Sector Rankings
+        breadth, sector_rankings = self._compute_breadth_and_sectors(universe_dfs, provider)
+
+        # Volatility & Volume Interpretation
+        volatility_status = "HIGH" if atr_pct > 1.8 else ("LOW" if atr_pct < 0.8 else "NORMAL")
+        recent_vol = benchmark_df["Volume"].iloc[-1] if "Volume" in benchmark_df.columns else 0
+        avg_vol = benchmark_df["Volume"].tail(20).mean() if "Volume" in benchmark_df.columns else 1
+        vol_ratio = (recent_vol / avg_vol) if avg_vol > 0 else 1.0
+        volume_status = "HIGH" if vol_ratio > 1.3 else ("LOW" if vol_ratio < 0.7 else "AVERAGE")
+
+        return {
+            "regime": regime,
+            "regime_reason": regime_reason,
+            "benchmark_symbol": self.benchmark_symbol,
+            "current_price": round(current_price, 2),
+            "change_percent": pct_change,
+            "ema_20": round(float(ema_20), 2),
+            "ema_50": round(float(ema_50), 2),
+            "ema_200": round(float(ema_200), 2) if ema_200 else None,
+            "rsi_14": round(float(rsi_14), 2),
+            "atr_14": round(float(atr_14), 2),
+            "atr_pct": round(float(atr_pct), 2),
+            "pivot_point": round(pivot, 2),
+            "support_levels": [s1, s2],
+            "resistance_levels": [r1, r2],
+            "volatility_status": volatility_status,
+            "volume_status": volume_status,
+            "market_breadth": breadth,
+            "sector_rankings": sector_rankings,
+            "retrieved_at_utc": now_iso,
+            "data_source": provider.__class__.__name__,
+            "data_quality": "VERIFIED_EOD_OR_DELAYED",
+        }
+
+    @staticmethod
+    def _classify_regime(
+        current_price: float,
+        ema_20: float,
+        ema_50: float,
+        ema_200: Optional[float],
+        rsi_14: float,
+        atr_pct: float,
+        df: pd.DataFrame,
+    ) -> Tuple[str, str]:
+        """Classify market state into BULLISH / BEARISH / SIDEWAYS / HIGH VOLATILITY / UNCERTAIN."""
+        if atr_pct > 2.2:
+            return "HIGH VOLATILITY", f"Elevated daily volatility (ATR: {atr_pct:.2f}%). Wide swings and sharp reversals expected."
+
+        # Compute 20-day slope of 50 EMA
+        ema50_series = TechnicalIndicators.calculate_ema(df["Close"], 50)
+        slope_50 = 0.0
+        if len(ema50_series) >= 10:
+            slope_50 = (float(ema50_series.iloc[-1]) - float(ema50_series.iloc[-10])) / 10.0
+
+        is_above_200 = (current_price > ema_200) if ema_200 is not None else True
+        is_below_200 = (current_price < ema_200) if ema_200 is not None else True
+
+        # Bullish Regime: Price > 50 EMA & 20 EMA, EMA 50 sloping up, RSI > 50
+        if current_price > ema_50 and current_price > ema_20 and is_above_200 and rsi_14 > 50:
+            return "BULLISH", "NIFTY 50 trading above key moving averages with positive momentum and healthy market structure."
+
+        # Bearish Regime: Price < 50 EMA & 20 EMA, RSI < 48
+        if current_price < ema_50 and current_price < ema_20 and rsi_14 < 48:
+            return "BEARISH", "NIFTY 50 trading below short and medium-term moving averages with negative momentum."
+
+        # Sideways Regime: Price oscillating around 50 EMA, RSI between 45 and 55, flat slope
+        if 42 <= rsi_14 <= 58 and abs(slope_50) < (current_price * 0.001):
+            return "SIDEWAYS", "NIFTY 50 consolidating in a range with flat moving averages. Breakout confirmation required."
+
+        # High Volatility if ATR% is elevated
+        if atr_pct > 1.6:
+            return "HIGH VOLATILITY", f"Market exhibits above-average intraday price range (ATR: {atr_pct:.2f}%)."
+
+        # Moderate Bullish bias
+        if current_price > ema_50:
+            return "BULLISH", "Mild upward bias; price holding above 50-day exponential moving average."
+
+        if current_price < ema_50:
+            return "BEARISH", "Downward pressure; price struggling below 50-day exponential moving average."
+
+        return "UNCERTAIN", "Mixed market signals across moving averages and oscillators. Wait for clearer direction."
+
+    def _compute_breadth_and_sectors(
+        self,
+        universe_dfs: Optional[Dict[str, pd.DataFrame]],
+        provider: Any,
+    ) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
+        """Compute breadth (% stocks above key EMAs) and rank sectors by relative strength."""
+        nifty_stocks = get_nifty50_symbols()
+        symbols = [s["symbol"] for s in nifty_stocks[:25]]  # sample liquid constituents for responsive computation
+
+        above_20 = 0
+        above_50 = 0
+        above_200 = 0
+        advances = 0
+        declines = 0
+        total_eval = 0
+
+        stock_returns: Dict[str, float] = {}
+
+        for sym in symbols:
+            df = universe_dfs.get(sym) if universe_dfs else None
+            if df is None or df.empty:
+                try:
+                    df = provider.get_historical_data(sym, period="3mo", interval="1d")
+                except Exception:
+                    continue
+
+            if df is None or df.empty or len(df) < 20:
+                continue
+
+            c = df["Close"]
+            cur = float(c.iloc[-1])
+            prev = float(c.iloc[-2]) if len(c) >= 2 else cur
+            ret_20d = float((cur - c.iloc[-20]) / c.iloc[-20] * 100) if len(c) >= 20 else 0.0
+            stock_returns[sym] = ret_20d
+
+            if cur >= prev:
+                advances += 1
+            else:
+                declines += 1
+
+            e20 = TechnicalIndicators.calculate_ema(c, 20).iloc[-1]
+            e50 = TechnicalIndicators.calculate_ema(c, 50).iloc[-1]
+            if cur > e20:
+                above_20 += 1
+            if cur > e50:
+                above_50 += 1
+            if len(c) >= 200:
+                e200 = TechnicalIndicators.calculate_ema(c, 200).iloc[-1]
+                if cur > e200:
+                    above_200 += 1
+
+            total_eval += 1
+
+        if total_eval > 0:
+            breadth = {
+                "stocks_above_20_ema_pct": round((above_20 / total_eval) * 100, 1),
+                "stocks_above_50_ema_pct": round((above_50 / total_eval) * 100, 1),
+                "stocks_above_200_ema_pct": round((above_200 / total_eval) * 100, 1) if above_200 > 0 else None,
+                "advances": advances,
+                "declines": declines,
+                "advance_decline_ratio": round(advances / max(1, declines), 2),
+                "universe_sample_size": total_eval,
+            }
+        else:
+            breadth = {
+                "stocks_above_20_ema_pct": None,
+                "stocks_above_50_ema_pct": None,
+                "stocks_above_200_ema_pct": None,
+                "advances": 0,
+                "declines": 0,
+                "advance_decline_ratio": 1.0,
+                "universe_sample_size": 0,
+            }
+
+        # Sector Relative Strength Ranking
+        sector_scores = []
+        for sector_name, proxy_syms in SECTOR_PROXIES.items():
+            rets = [stock_returns[s] for s in proxy_syms if s in stock_returns]
+            if rets:
+                avg_ret = float(np.mean(rets))
+                strength = "STRONG" if avg_ret > 3.0 else ("WEAK" if avg_ret < -3.0 else "NEUTRAL")
+                sector_scores.append({
+                    "sector": sector_name,
+                    "average_return_20d": round(avg_ret, 2),
+                    "strength": strength,
+                    "sample_stocks_evaluated": len(rets),
+                })
+            else:
+                sector_scores.append({
+                    "sector": sector_name,
+                    "average_return_20d": 0.0,
+                    "strength": "NEUTRAL",
+                    "sample_stocks_evaluated": 0,
+                })
+
+        sector_scores.sort(key=lambda x: x["average_return_20d"], reverse=True)
+        return breadth, sector_scores
+
+
+market_intelligence_engine = MarketIntelligenceEngine()
