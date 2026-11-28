@@ -128,8 +128,10 @@ class TelegramFormatter:
         breadth = intel.get("market_breadth", {})
         adv = breadth.get("advances", 0)
         dec = breadth.get("declines", 0)
+        unch = breadth.get("unchanged", 0)
         abv_50 = breadth.get("stocks_above_50_ema_pct")
         abv_50_str = f"{abv_50:.1f}%" if abv_50 is not None else "N/A"
+        sample_sz = breadth.get("universe_sample_size")
 
         # Sectors
         sectors = intel.get("sector_rankings", [])
@@ -137,13 +139,21 @@ class TelegramFormatter:
         lag_sec = ", ".join(s.get("sector", "") for s in sectors[-2:]) if len(sectors) >= 2 else "N/A"
 
         data_src = intel.get("data_source", "yfinance")
+        is_live = bool(intel.get("is_live_price", False))
+        feed_tag = "LIVE" if is_live else "DELAYED / EOD (Not real-time)"
+        sess_status = intel.get("market_session_status", "UNKNOWN")
+        sess_reason = intel.get("market_session_reason", "")
+        sess_line = f"{sess_status}" + (f" ({sess_reason})" if sess_reason and sess_status != "OPEN" else "")
+        exch_ts = intel.get("exchange_timestamp") or "N/A"
         timestamp = intel.get("retrieved_at_utc", "")
         if timestamp:
             timestamp = timestamp.split(".")[0].replace("T", " ") + " UTC"
+        breadth_cnt_str = f" (n={sample_sz})" if sample_sz else ""
 
         return (
             f"📊 <b>NSE MARKET INTELLIGENCE</b>\n"
             f"━━━━━━━━━━━━━━━━━━━\n"
+            f"<b>Session:</b> <b>{escape_html(sess_line)}</b>\n"
             f"<b>Regime:</b> {regime_icon} <b>{regime}</b>\n"
             f"<b>Reason:</b> <i>{escape_html(intel.get('regime_reason', ''))}</i>\n\n"
             f"<b>{bench}:</b> {cmp_str} ({chg_icon} {chg_sign}{chg:.2f}%)\n"
@@ -153,12 +163,13 @@ class TelegramFormatter:
             f"• Pivot: {pivot_str}\n"
             f"• Support: {s_str}\n"
             f"• Resistance: {r_str}\n\n"
-            f"📈 <b>Market Breadth & Sectors:</b>\n"
-            f"• Advances: {adv} | Declines: {dec}\n"
+            f"📈 <b>Market Breadth{breadth_cnt_str} & Sectors:</b>\n"
+            f"• Advances: {adv} | Declines: {dec} | Unchanged: {unch}\n"
             f"• Above 50 EMA: {abv_50_str}\n"
             f"• Leading: {escape_html(top_sec)}\n"
             f"• Lagging: {escape_html(lag_sec)}\n\n"
-            f"🔍 <i>Data Source: {escape_html(data_src)} ({escape_html(timestamp)})</i>"
+            f"🔍 <i>Source: {escape_html(data_src)} [{feed_tag}]</i>\n"
+            f"🕒 <i>Exchange Bar: {escape_html(str(exch_ts))} | Retrieved: {escape_html(timestamp)}</i>"
         )
 
     @staticmethod
@@ -191,6 +202,7 @@ class TelegramFormatter:
                 cmp = opp.get("market_price")
 
             # CRITICAL SAFETY GATE: Missing/Zero CMP cannot be BUY
+            is_live = bool(opp.get("is_live_price", False))
             if cmp is None or not isinstance(cmp, (int, float)) or cmp <= 0:
                 cmp_str = "UNAVAILABLE"
                 decision = "WAIT"
@@ -200,15 +212,17 @@ class TelegramFormatter:
                 cmp_str = f"₹{cmp:,.2f}"
                 rr = opp.get("risk_reward_ratio")
                 rr_str = f"{rr:.2f}" if (rr is not None and rr > 0) else "N/A"
-                if decision == "BUY":
+                if decision == "BUY" and not is_live:
+                    badge = "🔬 RESEARCH ONLY (DELAYED)"
+                elif decision == "BUY" and cmp > 498.0:
+                    badge = "⚪ WAIT (EXCEEDS ₹500 CAP)"
+                elif decision == "BUY":
                     badge = "🟢 BUY"
                 elif decision == "SELL":
                     badge = "🔴 SELL"
                 else:
                     badge = "⚪ WAIT"
 
-            data_qual = opp.get("data_quality", "DELAYED")
-            is_live = bool(opp.get("is_live_price", False))
             qual_label = " <i>[LIVE]</i>" if is_live else " <i>[DELAYED/RESEARCH ONLY]</i>"
 
             lines.append(
@@ -350,12 +364,32 @@ class TelegramFormatter:
             decision = "WAIT"
             exec_label = "REJECTED (Non-viable Risk/Reward or invalid Stop-Loss)"
 
-        badge = {
-            "BUY": "🟢 BUY (CNC Delivery)",
-            "SELL": "🔴 SELL (Exit Existing Holdings Only)",
-            "HOLD": "🟡 HOLD",
-            "WAIT": "⚪ WAIT",
-        }.get(decision, "⚪ WAIT")
+        plan_actionable = bool(
+            plan
+            and plan.get("status") == "PLAN_GENERATED"
+            and plan.get("is_actionable", True)
+            and plan.get("quantity", 0) >= 1
+            and plan.get("total_estimated_debit", 9999) <= 500.0
+        )
+
+        # Never emit an actionable BUY label if data is delayed OR sizing is not possible / unaffordable / funds unverified
+        if decision == "BUY" and not is_live:
+            badge = "⚪ WAIT — RESEARCH ONLY (DELAYED DATA)"
+            exec_label = "NOT EXECUTABLE: Delayed Yahoo Finance feed cannot authorize BUY"
+        elif decision == "BUY" and not plan_actionable:
+            if plan and plan.get("funds_status") not in ("VERIFIED", None):
+                badge = "⚪ WAIT — FUNDS UNVERIFIED"
+                exec_label = f"BLOCKED: Groww funds unverified ({plan.get('funds_status')})"
+            else:
+                badge = "⚪ WAIT — NOT AFFORDABLE"
+                exec_label = "BLOCKED: 0 shares affordable within ₹500 cap"
+        else:
+            badge = {
+                "BUY": "🟢 BUY (CNC Delivery)",
+                "SELL": "🔴 SELL (Exit Existing Holdings Only)",
+                "HOLD": "🟡 HOLD",
+                "WAIT": "⚪ WAIT",
+            }.get(decision, "⚪ WAIT")
 
         held_qty = rec.get("existing_holding_qty", 0)
         if decision == "SELL" and held_qty > 0:
@@ -545,25 +579,41 @@ class TelegramFormatter:
 
     @staticmethod
     def format_system_status(status_info: Dict[str, Any]) -> str:
-        """Format /status system health output."""
+        """Format /status system health output across all 7 reliability dimensions."""
         tg_conf = status_info.get("telegram_configured", False)
+        tg_enabled = status_info.get("telegram_enabled", True)
         tg_paused = status_info.get("notifications_paused", False)
-        broker_auth = status_info.get("broker_authenticated", False)
-        data_provider = status_info.get("data_provider", "yfinance")
         scheduler_running = status_info.get("scheduler_active", True)
-        now_ist = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+        data_provider = status_info.get("data_provider", "yfinance")
+        feed_status = status_info.get("feed_status", "UNKNOWN")
+        live_quote_cap = status_info.get("live_quote_provider", "NONE (Delayed yfinance only)")
+        broker_auth = status_info.get("broker_authenticated", False)
+        funds_verified = status_info.get("funds_verified", False)
+        funds_status = status_info.get("funds_status", "UNAUTHENTICATED")
+        now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+
+        feed_ok = feed_status in ("HEALTHY_EXTERNAL", "HEALTHY")
+        feed_badge = f"🟢 {escape_html(data_provider)} ({escape_html(feed_status)})" if feed_ok else f"🔴 {escape_html(data_provider)} ({escape_html(feed_status)})"
+
+        if not feed_ok:
+            summary_note = "⚠️ Market data feed is degraded or unavailable. Actionable signals are blocked."
+        elif not broker_auth or not funds_verified:
+            summary_note = "ℹ️ Research analytics active (delayed feed). Live execution sizing blocked until Groww auth & funds are verified."
+        else:
+            summary_note = "✅ Analytics and Groww read-only verification operational. Manual execution only."
 
         return (
             "⚙️ <b>SYSTEM HEALTH & CONNECTIVITY</b>\n"
             "━━━━━━━━━━━━━━━━━━━\n"
-            f"• <b>Telegram Worker:</b> {'🟢 ACTIVE' if tg_conf else '🟡 UNCONFIGURED'}\n"
-            f"• <b>Notifications:</b> {'⏸️ PAUSED' if tg_paused else '▶️ ACTIVE'}\n"
-            f"• <b>Groww Broker:</b> {'🟢 CONNECTED' if broker_auth else '⚪ NOT AUTHENTICATED'}\n"
-            f"• <b>Data Provider:</b> 🟢 {escape_html(data_provider)}\n"
-            f"• <b>Scheduler:</b> {'🟢 RUNNING' if scheduler_running else '🔴 STOPPED'}\n"
-            f"• <b>Live Trading Lock:</b> 🔒 ENGAGED (Read-Only Mode)\n"
-            f"• <b>Server Time:</b> {now_ist}\n\n"
-            "<i>All quantitative analytics engines are operational.</i>"
+            f"• <b>Telegram Connectivity:</b> {'🟢 CONNECTED' if (tg_conf and tg_enabled) else '🟡 UNCONFIGURED/DISABLED'}\n"
+            f"• <b>Scheduler Health:</b> {'🟢 RUNNING' if scheduler_running else '🔴 STOPPED'} ({'⏸️ PAUSED' if tg_paused else '▶️ ACTIVE'})\n"
+            f"• <b>Market Data Source:</b> {feed_badge}\n"
+            f"• <b>Live Quote Verification:</b> 🟡 {escape_html(live_quote_cap)}\n"
+            f"• <b>Groww Authentication:</b> {'🟢 AUTHENTICATED' if broker_auth else '⚪ NOT AUTHENTICATED'}\n"
+            f"• <b>Groww Funds Verification:</b> {'🟢 VERIFIED' if funds_verified else f'⚪ {escape_html(funds_status)}'}\n"
+            f"• <b>Broker Access Mode:</b> 🔒 READ-ONLY (LIVE=False, PAPER=False)\n"
+            f"• <b>Server Time:</b> {now_utc}\n\n"
+            f"<i>{summary_note}</i>"
         )
 
     @staticmethod

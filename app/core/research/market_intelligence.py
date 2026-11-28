@@ -19,6 +19,7 @@ import pandas as pd
 from app.core.market_data import get_market_data_provider
 from app.core.indicators.technical import TechnicalIndicators
 from app.core.universe.nifty50 import get_nifty50_symbols
+from app.core.broker.market_hours import is_nse_market_open
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +50,9 @@ class MarketIntelligenceEngine:
         now_utc = datetime.now(timezone.utc)
         now_iso = now_utc.isoformat()
 
+        market_open, session_reason = is_nse_market_open()
+        market_session_status = "OPEN" if market_open else "MARKET_CLOSED"
+
         # 1. Fetch Benchmark Data
         provider = get_market_data_provider()
         if benchmark_df is None:
@@ -58,10 +62,16 @@ class MarketIntelligenceEngine:
                 logger.warning("Could not fetch benchmark %s data: %s", self.benchmark_symbol, e)
                 benchmark_df = pd.DataFrame()
 
-        if benchmark_df.empty or len(benchmark_df) < 20:
+        is_synthetic = bool(
+            benchmark_df is not None
+            and not benchmark_df.empty
+            and benchmark_df.attrs.get("is_synthetic_fallback", False)
+        )
+
+        if benchmark_df is None or benchmark_df.empty or len(benchmark_df) < 20 or is_synthetic:
             return {
                 "regime": "UNCERTAIN",
-                "regime_reason": "Insufficient benchmark history to classify market regime.",
+                "regime_reason": "Insufficient benchmark history; market data unavailable or synthetic fallback rejected.",
                 "benchmark_symbol": self.benchmark_symbol,
                 "current_price": None,
                 "change_percent": 0.0,
@@ -74,11 +84,17 @@ class MarketIntelligenceEngine:
                     "stocks_above_200_ema_pct": None,
                     "advances": 0,
                     "declines": 0,
+                    "unchanged": 0,
+                    "universe_sample_size": 0,
                 },
                 "volatility_status": "UNKNOWN",
                 "volume_status": "UNKNOWN",
+                "market_session_status": market_session_status,
+                "market_session_reason": session_reason,
+                "exchange_timestamp": None,
+                "is_live_price": False,
                 "retrieved_at_utc": now_iso,
-                "data_source": provider.__class__.__name__,
+                "data_source": "UNAVAILABLE" if is_synthetic else provider.__class__.__name__,
                 "data_quality": "DEGRADED_NO_BENCHMARK",
             }
 
@@ -129,6 +145,15 @@ class MarketIntelligenceEngine:
         vol_ratio = (recent_vol / avg_vol) if avg_vol > 0 else 1.0
         volume_status = "HIGH" if vol_ratio > 1.3 else ("LOW" if vol_ratio < 0.7 else "AVERAGE")
 
+        exchange_ts = None
+        if hasattr(benchmark_df.index, "max") and len(benchmark_df.index) > 0:
+            try:
+                exchange_ts = str(benchmark_df.index[-1])
+            except Exception:
+                exchange_ts = None
+
+        data_source = benchmark_df.attrs.get("data_source") or provider.__class__.__name__
+
         return {
             "regime": regime,
             "regime_reason": regime_reason,
@@ -148,9 +173,13 @@ class MarketIntelligenceEngine:
             "volume_status": volume_status,
             "market_breadth": breadth,
             "sector_rankings": sector_rankings,
+            "market_session_status": market_session_status,
+            "market_session_reason": session_reason,
+            "exchange_timestamp": exchange_ts,
+            "is_live_price": False,
             "retrieved_at_utc": now_iso,
-            "data_source": provider.__class__.__name__,
-            "data_quality": "VERIFIED_EOD_OR_DELAYED",
+            "data_source": data_source,
+            "data_quality": "DELAYED_EOD_RESEARCH",
         }
 
     @staticmethod
@@ -213,8 +242,10 @@ class MarketIntelligenceEngine:
         above_20 = 0
         above_50 = 0
         above_200 = 0
+        eligible_200 = 0
         advances = 0
         declines = 0
+        unchanged = 0
         total_eval = 0
 
         stock_returns: Dict[str, float] = {}
@@ -227,29 +258,37 @@ class MarketIntelligenceEngine:
                 except Exception:
                     continue
 
-            if df is None or df.empty or len(df) < 20:
+            if df is None or df.empty or len(df) < 20 or df.attrs.get("is_synthetic_fallback", False):
                 continue
 
-            c = df["Close"]
+            c = df["Close"].dropna()
+            if len(c) < 20:
+                continue
             cur = float(c.iloc[-1])
             prev = float(c.iloc[-2]) if len(c) >= 2 else cur
-            ret_20d = float((cur - c.iloc[-20]) / c.iloc[-20] * 100) if len(c) >= 20 else 0.0
+            if cur <= 0 or prev <= 0 or np.isnan(cur) or np.isnan(prev):
+                continue
+
+            ret_20d = float((cur - float(c.iloc[-20])) / float(c.iloc[-20]) * 100) if float(c.iloc[-20]) > 0 else 0.0
             stock_returns[sym] = ret_20d
 
-            if cur >= prev:
+            if cur > prev:
                 advances += 1
-            else:
+            elif cur < prev:
                 declines += 1
+            else:
+                unchanged += 1
 
             e20 = TechnicalIndicators.calculate_ema(c, 20).iloc[-1]
             e50 = TechnicalIndicators.calculate_ema(c, 50).iloc[-1]
-            if cur > e20:
+            if not np.isnan(e20) and cur > float(e20):
                 above_20 += 1
-            if cur > e50:
+            if not np.isnan(e50) and cur > float(e50):
                 above_50 += 1
             if len(c) >= 200:
+                eligible_200 += 1
                 e200 = TechnicalIndicators.calculate_ema(c, 200).iloc[-1]
-                if cur > e200:
+                if not np.isnan(e200) and cur > float(e200):
                     above_200 += 1
 
             total_eval += 1
@@ -258,9 +297,10 @@ class MarketIntelligenceEngine:
             breadth = {
                 "stocks_above_20_ema_pct": round((above_20 / total_eval) * 100, 1),
                 "stocks_above_50_ema_pct": round((above_50 / total_eval) * 100, 1),
-                "stocks_above_200_ema_pct": round((above_200 / total_eval) * 100, 1) if above_200 > 0 else None,
+                "stocks_above_200_ema_pct": round((above_200 / eligible_200) * 100, 1) if eligible_200 > 0 else None,
                 "advances": advances,
                 "declines": declines,
+                "unchanged": unchanged,
                 "advance_decline_ratio": round(advances / max(1, declines), 2),
                 "universe_sample_size": total_eval,
             }
@@ -271,7 +311,8 @@ class MarketIntelligenceEngine:
                 "stocks_above_200_ema_pct": None,
                 "advances": 0,
                 "declines": 0,
-                "advance_decline_ratio": 1.0,
+                "unchanged": 0,
+                "advance_decline_ratio": None,
                 "universe_sample_size": 0,
             }
 

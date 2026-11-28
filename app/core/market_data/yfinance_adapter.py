@@ -143,13 +143,20 @@ class YFinanceAdapter(MarketDataProvider):
                 clean_df, audit = MarketDataValidator.clean_and_validate_ohlcv(df[cols], symbol=norm_sym)
                 if audit["is_valid"] and not clean_df.empty:
                     self._last_successful_fetch = time.time()
+                    clean_df.attrs["is_synthetic_fallback"] = False
+                    clean_df.attrs["data_source"] = "YAHOO_FINANCE_DELAYED"
+                    clean_df.attrs["is_live_price"] = False
                     return clean_df
         except Exception as e:
             self._outages_count += 1
             self._last_outage_reason = str(e)
             logger.warning(f"yfinance history failed for {norm_sym} ({e}). Falling back to simulated data.")
 
-        return self._fallback_provider.get_historical_data(norm_sym, period=period, interval=interval)
+        fallback_df = self._fallback_provider.get_historical_data(norm_sym, period=period, interval=interval)
+        fallback_df.attrs["is_synthetic_fallback"] = True
+        fallback_df.attrs["data_source"] = "SYNTHETIC_FALLBACK"
+        fallback_df.attrs["is_live_price"] = False
+        return fallback_df
 
     def get_market_quote(self, symbol: str) -> Dict[str, Any]:
         norm_sym = self._normalize_symbol(symbol)

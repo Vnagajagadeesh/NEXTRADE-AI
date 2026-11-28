@@ -53,16 +53,21 @@ class DecisionEngine:
         if research_data is None:
             research_data = stock_research_engine.research_stock(clean_sym)
 
-        if research_data.get("status") in ("INSUFFICIENT_DATA", "DATA_UNAVAILABLE"):
+        if (
+            not research_data
+            or research_data.get("status") in ("INSUFFICIENT_DATA", "DATA_UNAVAILABLE")
+            or research_data.get("is_stale", False)
+            or research_data.get("data_quality") in ("STALE_DATA", "SYNTHETIC_FALLBACK_REJECTED", "DATA_UNAVAILABLE", "INSUFFICIENT_DATA")
+        ):
             return self._build_wait_decision(
                 symbol=clean_sym,
-                company_name=research_data.get("company_name", clean_sym),
+                company_name=research_data.get("company_name", clean_sym) if research_data else clean_sym,
                 current_price=None,
-                reason=f"WAIT — DATA UNAVAILABLE: {research_data.get('error', 'Insufficient or unverified market data.')}",
-                invalidating_conditions=["Need reliable, non-zero historical and market price data."],
+                reason=f"WAIT — DATA UNAVAILABLE: {research_data.get('error', 'Insufficient, stale, or unverified market data.') if research_data else 'No data'}",
+                invalidating_conditions=["Need reliable, fresh, non-zero historical and market price data."],
                 now_iso=now_iso,
-                price_source=research_data.get("data_source", "UNAVAILABLE"),
-                data_quality=research_data.get("data_quality", "DATA_UNAVAILABLE"),
+                price_source=research_data.get("data_source", "UNAVAILABLE") if research_data else "UNAVAILABLE",
+                data_quality=research_data.get("data_quality", "DATA_UNAVAILABLE") if research_data else "DATA_UNAVAILABLE",
             )
 
         current_price = research_data.get("current_price")
@@ -244,8 +249,16 @@ class DecisionEngine:
                 decision_reason = f"WAIT: Current structure does not offer an asymmetric risk/reward entry at ₹{current_price:,.2f}."
 
         # Setup categorization: Actionable vs Research Candidate
-        setup_type = "ACTIONABLE_SETUP" if (is_live and decision in ("BUY", "SELL")) else "RESEARCH_CANDIDATE"
-        is_actionable = (is_live and decision in ("BUY", "SELL"))
+        # Delayed prices or >₹500 share prices are NEVER actionable BUY setups under ₹500 first-trade cap
+        affordable_under_500 = (current_price <= 498.0)
+        is_actionable = bool(
+            is_live
+            and (
+                (decision == "BUY" and affordable_under_500)
+                or (decision == "SELL" and existing_holding_qty > 0)
+            )
+        )
+        setup_type = "ACTIONABLE_SETUP" if is_actionable else "RESEARCH_CANDIDATE"
 
         return {
             "symbol": clean_sym,
@@ -335,9 +348,9 @@ class DecisionEngine:
                 )
                 evaluated_candidates.append(decision)
 
-                if decision["decision"] == "BUY":
+                if decision["decision"] == "BUY" and decision.get("is_actionable", False):
                     buy_recommendations.append(decision)
-                elif decision["decision"] == "SELL":
+                elif decision["decision"] == "SELL" and decision.get("is_actionable", False):
                     sell_recommendations.append(decision)
                 else:
                     wait_count += 1
@@ -345,11 +358,20 @@ class DecisionEngine:
                 logger.warning("Error evaluating stock %s during opportunity scan: %s", sym, e)
                 continue
 
-        # Rank all candidates by composite evidence score
-        evaluated_candidates.sort(key=lambda x: x.get("composite_score", 0), reverse=True)
+        # Exclude invalid/zero-price/stale candidates from qualified rankings
+        valid_candidates = [
+            c for c in evaluated_candidates
+            if c.get("current_price") is not None
+            and isinstance(c.get("current_price"), (int, float))
+            and c.get("current_price", 0) > 0
+            and c.get("data_quality") not in ("DATA_UNAVAILABLE", "INSUFFICIENT_DATA", "STALE_DATA", "SYNTHETIC_FALLBACK_REJECTED")
+        ]
+
+        # Rank valid candidates by composite evidence score
+        valid_candidates.sort(key=lambda x: x.get("composite_score", 0), reverse=True)
         buy_recommendations.sort(key=lambda x: x.get("composite_score", 0), reverse=True)
 
-        top_opportunities = buy_recommendations[:max_candidates] if buy_recommendations else evaluated_candidates[:max_candidates]
+        top_opportunities = buy_recommendations[:max_candidates] if buy_recommendations else valid_candidates[:max_candidates]
         has_actionable_setup = len(buy_recommendations) > 0
 
         return {

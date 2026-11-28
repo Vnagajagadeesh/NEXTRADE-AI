@@ -124,42 +124,60 @@ class TelegramCommandHandler:
         """Scan the configured NSE universe and provide an executive summary."""
         intel = market_intelligence_engine.get_market_intelligence()
         regime = intel.get("regime", "UNKNOWN")
+        cmp_val = intel.get("current_price")
+        cmp_str = f"₹{cmp_val:,.2f}" if (cmp_val is not None and cmp_val > 0) else "Unavailable"
         results = decision_engine.scan_universe()
-        buy_setups = [r for r in results if r.get("decision") == "BUY"]
-        wait_setups = [r for r in results if r.get("decision") == "WAIT"]
-        ranked = sorted(results, key=lambda x: x.get("composite_score", 0.0), reverse=True)
+        valid_results = [
+            r for r in results
+            if r.get("current_price") is not None
+            and isinstance(r.get("current_price"), (int, float))
+            and r.get("current_price", 0) > 0
+            and r.get("data_quality") not in ("DATA_UNAVAILABLE", "INSUFFICIENT_DATA", "STALE_DATA", "SYNTHETIC_FALLBACK_REJECTED")
+        ]
+        actionable_buys = [r for r in valid_results if r.get("decision") == "BUY" and r.get("is_actionable", False)]
+        research_candidates = [r for r in valid_results if r.get("decision") == "BUY" and not r.get("is_actionable", False)]
+        ranked = sorted(valid_results, key=lambda x: x.get("composite_score", 0.0), reverse=True)
 
         lines = [
             "🛰️ <b>NSE UNIVERSE SCAN SUMMARY</b>",
             "━━━━━━━━━━━━━━━━━━━",
-            f"• <b>Market Regime:</b> {regime} (NIFTY: ₹{intel.get('current_price', 0):,.2f})",
-            f"• <b>Universe Screened:</b> {len(results)} liquid equities",
-            f"• <b>Qualified BUY Candidates:</b> <b>{len(buy_setups)}</b>",
-            f"• <b>Disciplined WAIT Count:</b> <b>{len(wait_setups)}</b>\n",
+            f"• <b>Market Regime:</b> {regime} (NIFTY: {cmp_str})",
+            f"• <b>Session:</b> {intel.get('market_session_status', 'UNKNOWN')}",
+            f"• <b>Universe Screened:</b> {len(results)} equities ({len(valid_results)} valid)",
+            f"• <b>Executable BUY Setups:</b> <b>{len(actionable_buys)}</b>",
+            f"• <b>Delayed Research Candidates:</b> <b>{len(research_candidates)}</b>\n",
         ]
 
-        if buy_setups:
+        if actionable_buys:
             lines.append("🟢 <b>Actionable Setups Identified:</b>")
-            for b in buy_setups[:3]:
+            for b in actionable_buys[:3]:
                 lines.append(f"• <b>{b.get('symbol')}</b> — Score: {b.get('composite_score', 0):.1f}/100 | R:R: {b.get('risk_reward_ratio', 0):.2f}")
             lines.append("\n<i>Send <code>/opportunities</code> or <code>/signals</code> for complete parameters & sizing.</i>")
         else:
+            top_name = ranked[0].get("symbol") if ranked else "None"
+            top_score = f"{ranked[0].get('composite_score', 0):.1f}/100" if ranked else "N/A"
             lines.append(
-                "🟡 <b>No High-Conviction Setups Today:</b>\n"
-                "System is enforcing strict wait discipline (Score >= 70, R:R >= 1.5). Zero forced trades.\n\n"
-                f"Top candidate: <b>{ranked[0].get('symbol') if ranked else 'None'}</b> (Score: {ranked[0].get('composite_score', 0):.1f}/100)\n"
-                "<i>Send <code>/opportunities</code> to view top ranked watchlist names.</i>"
+                "⚪ <b>No Executable BUY Setups:</b>\n"
+                "Current feed is delayed/research-only or no candidate passes live price, ₹500 debit cap, and verified funds.\n\n"
+                f"Top research candidate: <b>{top_name}</b> (Score: {top_score})\n"
+                "<i>Send <code>/opportunities</code> to inspect research-only rankings.</i>"
             )
 
         return "\n".join(lines)
 
     async def _cmd_topstocks(self) -> str:
-        """Scan liquid universe and return top opportunities."""
+        """Scan liquid universe and return top qualified (valid-price) opportunities."""
         intel = market_intelligence_engine.get_market_intelligence()
         regime = intel.get("regime", "UNKNOWN")
         results = decision_engine.scan_universe()
-        # Sort by composite_score descending
-        ranked = sorted(results, key=lambda x: x.get("composite_score", 0.0), reverse=True)
+        valid_results = [
+            r for r in results
+            if r.get("current_price") is not None
+            and isinstance(r.get("current_price"), (int, float))
+            and r.get("current_price", 0) > 0
+            and r.get("data_quality") not in ("DATA_UNAVAILABLE", "INSUFFICIENT_DATA", "STALE_DATA", "SYNTHETIC_FALLBACK_REJECTED")
+        ]
+        ranked = sorted(valid_results, key=lambda x: x.get("composite_score", 0.0), reverse=True)
         return TelegramFormatter.format_top_stocks(ranked, market_regime=regime)
 
     async def _cmd_analyse(self, args: List[str]) -> str:
@@ -206,6 +224,7 @@ class TelegramCommandHandler:
                     "current_price": mp,
                     "market_price": mp,
                     "price_source": src,
+                    "is_live_price": "live" in str(src).lower(),
                     "created_at": str(ca),
                     "entry_price": ep,
                     "suggested_entry_range": [round(ep * 0.995, 2), round(ep * 1.005, 2)] if ep else None,
@@ -231,35 +250,18 @@ class TelegramCommandHandler:
 
         # 2. If no stored recommendations, run on-demand scan
         opportunities = decision_engine.scan_universe()
-        buy_or_sell = [
+        valid_opps = [
             op for op in opportunities
-            if op.get("decision") in ("BUY", "SELL")
-            and (op.get("current_price") or op.get("market_price"))
+            if (op.get("current_price") or op.get("market_price"))
             and float(op.get("current_price") or op.get("market_price") or 0) > 0
+            and not op.get("is_stale", False)
+            and op.get("data_quality") not in ("DATA_UNAVAILABLE", "INSUFFICIENT_DATA", "STALE_DATA", "SYNTHETIC_FALLBACK_REJECTED")
         ]
 
-        if not buy_or_sell:
-            # Show top wait candidate
-            top_wait = sorted(opportunities, key=lambda x: x.get("composite_score", 0.0), reverse=True)
-            candidate = top_wait[0] if top_wait else {
-                "symbol": "NIFTY",
-                "company_name": "NSE Universe",
-                "decision": "WAIT",
-                "current_price": None,
-                "market_price": None,
-                "price_source": "yfinance",
-                "suggested_entry_range": None,
-                "stop_loss": None,
-                "target_1": None,
-                "target_2": None,
-                "risk_reward_ratio": None,
-                "technical_reasoning": "No stock meets the strict 70.0 conviction score threshold.",
-            }
-            plan = {"status": "BLOCKED_FUNDS_UNAVAILABLE"}
-            return TelegramFormatter.format_recommendation(candidate, plan)
-
-        outputs = []
-        for opp in buy_or_sell[:2]:
+        actionable_list = []
+        for opp in valid_opps:
+            if opp.get("decision") not in ("BUY", "SELL") or not opp.get("is_actionable", False):
+                continue
             ep = float(opp.get("suggested_entry_price") or opp.get("entry_price") or opp.get("current_price") or opp.get("market_price") or 0.0)
             sl = float(opp.get("stop_loss") or 0.0)
             t1 = float(opp.get("target_1") or 0.0)
@@ -271,6 +273,46 @@ class TelegramCommandHandler:
                 target_1=t1,
                 target_2=t2,
             ) if (ep > 0 and sl > 0 and t1 > 0 and t2 > 0) else {"status": "BLOCKED_FUNDS_UNAVAILABLE", "is_actionable": False}
+            if plan.get("is_actionable", False) and plan.get("quantity", 0) >= 1:
+                actionable_list.append((opp, plan))
+
+        if not actionable_list:
+            # Show top valid research candidate clearly marked WAIT / RESEARCH ONLY
+            top_wait = sorted(valid_opps, key=lambda x: x.get("composite_score", 0.0), reverse=True)
+            if top_wait:
+                candidate = top_wait[0]
+                ep = float(candidate.get("suggested_entry_price") or candidate.get("current_price") or 0.0)
+                sl = float(candidate.get("stop_loss") or 0.0)
+                t1 = float(candidate.get("target_1") or 0.0)
+                t2 = float(candidate.get("target_2") or 0.0)
+                plan = PositionSizingEngine.calculate_trade_plan(
+                    symbol=candidate.get("symbol", ""),
+                    entry_price=ep,
+                    stop_loss=sl,
+                    target_1=t1,
+                    target_2=t2,
+                ) if (ep > 0 and sl > 0 and t1 > 0 and t2 > 0) else {"status": "BLOCKED_FUNDS_UNAVAILABLE", "is_actionable": False}
+                return TelegramFormatter.format_recommendation(candidate, plan)
+
+            candidate = {
+                "symbol": "NIFTY",
+                "company_name": "NSE Universe",
+                "decision": "WAIT",
+                "current_price": None,
+                "market_price": None,
+                "price_source": "yfinance",
+                "suggested_entry_range": None,
+                "stop_loss": None,
+                "target_1": None,
+                "target_2": None,
+                "risk_reward_ratio": None,
+                "technical_reasoning": "No executable setup meets live price, ₹500 cap, and verified funds criteria.",
+            }
+            plan = {"status": "BLOCKED_FUNDS_UNAVAILABLE", "is_actionable": False}
+            return TelegramFormatter.format_recommendation(candidate, plan)
+
+        outputs = []
+        for opp, plan in actionable_list[:2]:
             outputs.append(TelegramFormatter.format_recommendation(opp, plan))
 
         return "\n\n━━━━━━━━━━━━━━━━━━━\n\n".join(outputs)
@@ -315,13 +357,42 @@ class TelegramCommandHandler:
         )
 
     async def _cmd_status(self) -> str:
-        """Check system and integrations health."""
+        """Check system and integrations health across all 7 reliability dimensions."""
+        from app.core.market_data import get_market_data_provider
+
+        feed_health = {}
+        try:
+            feed_health = get_market_data_provider().get_feed_health()
+        except Exception as e:
+            feed_health = {"status": "UNAVAILABLE", "error": str(e)}
+
+        funds_verified = False
+        funds_status = "UNAUTHENTICATED"
+        if groww_service.is_authenticated:
+            try:
+                margin_resp = groww_service.get_available_margin()
+                if margin_resp.get("success") and margin_resp.get("clear_cash") is not None:
+                    funds_verified = True
+                    funds_status = "VERIFIED"
+                else:
+                    funds_status = margin_resp.get("status", "UNAVAILABLE")
+            except Exception:
+                funds_status = "ERROR"
+
         status_info = {
             "telegram_configured": settings.is_telegram_configured(),
+            "telegram_enabled": settings.is_notifications_enabled,
             "notifications_paused": self.dedup.is_paused(),
-            "broker_authenticated": groww_service.is_authenticated,
-            "data_provider": settings.DATA_PROVIDER,
             "scheduler_active": True,
+            "data_provider": settings.DATA_PROVIDER,
+            "feed_status": feed_health.get("status", "UNKNOWN"),
+            "feed_classification": feed_health.get("classification", "DELAYED_RESEARCH_ONLY"),
+            "live_quote_provider": settings.REALTIME_NSE_PROVIDER or "NONE (Delayed yfinance only)",
+            "broker_authenticated": groww_service.is_authenticated,
+            "funds_verified": funds_verified,
+            "funds_status": funds_status,
+            "live_trading_enabled": settings.LIVE_TRADING_ENABLED,
+            "paper_trading_enabled": settings.PAPER_TRADING_ENABLED,
         }
         return TelegramFormatter.format_system_status(status_info)
 

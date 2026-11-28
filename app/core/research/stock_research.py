@@ -27,8 +27,14 @@ import yfinance as yf
 from app.core.market_data import get_market_data_provider
 from app.core.indicators.technical import TechnicalIndicators
 from app.core.universe.nifty50 import get_stock_by_symbol
+from app.core.broker.market_hours import is_nse_market_open
 
 logger = logging.getLogger(__name__)
+
+# Live execution feeds (Yahoo Finance / Mock are NEVER in this set)
+VERIFIED_LIVE_SOURCES = frozenset({"GROWW_LIVE", "NSE_LIVE", "LIVE_FEED", "TRUEDATA", "KITE_LIVE", "UPSTOX_LIVE"})
+SYNTHETIC_OR_MOCK_SOURCES = frozenset({"MockMarketDataProvider", "SYNTHETIC_FALLBACK", "SIMULATED_MOCK_FEED", "MOCK"})
+MAX_CANDLE_AGE_DAYS = 5  # Accounting for weekend + exchange holiday
 
 
 class StockResearchEngine:
@@ -56,14 +62,36 @@ class StockResearchEngine:
         if custom_hist is not None:
             df = custom_hist.copy()
             data_source = "CUSTOM_FIXTURE"
+            is_synthetic = bool(df.attrs.get("is_synthetic_fallback", False))
         else:
             try:
                 df = provider.get_historical_data(clean_sym, period="1y", interval="1d")
-                data_source = provider.__class__.__name__
+                data_source = df.attrs.get("data_source") or provider.__class__.__name__
+                is_synthetic = bool(
+                    df.attrs.get("is_synthetic_fallback", False)
+                    or provider.__class__.__name__ in SYNTHETIC_OR_MOCK_SOURCES
+                    or data_source in SYNTHETIC_OR_MOCK_SOURCES
+                )
             except Exception as e:
                 logger.warning("Failed to fetch historical data for %s: %s", clean_sym, e)
                 df = pd.DataFrame()
                 data_source = "UNAVAILABLE"
+                is_synthetic = False
+
+        # Reject synthetic/mock fallback data immediately — never substitute fake quotes
+        if is_synthetic:
+            return {
+                "symbol": clean_sym,
+                "status": "DATA_UNAVAILABLE",
+                "error": f"External market data unavailable for {clean_sym}; synthetic fallback rejected.",
+                "current_price": None,
+                "market_price": None,
+                "data_quality": "SYNTHETIC_FALLBACK_REJECTED",
+                "is_live_price": False,
+                "is_stale": True,
+                "retrieved_at_utc": now_iso,
+                "data_source": data_source,
+            }
 
         if df.empty or len(df) < 20:
             return {
@@ -74,6 +102,7 @@ class StockResearchEngine:
                 "market_price": None,
                 "data_quality": "INSUFFICIENT_DATA",
                 "is_live_price": False,
+                "is_stale": True,
                 "retrieved_at_utc": now_iso,
                 "data_source": data_source,
             }
@@ -103,16 +132,50 @@ class StockResearchEngine:
                 "data_source": data_source,
             }
 
-        # Exchange timestamp if available
+        # Exchange timestamp & staleness validation
         exchange_ts = None
+        is_stale = False
         if hasattr(df.index, "max") and len(df.index) > 0:
             try:
-                exchange_ts = str(df.index[-1])
+                last_idx = pd.Timestamp(df.index[-1])
+                exchange_ts = str(last_idx)
+                last_utc = last_idx.tz_localize("UTC") if last_idx.tzinfo is None else last_idx.tz_convert("UTC")
+                age_days = (now_utc - last_utc.to_pydatetime()).total_seconds() / 86400.0
+                if age_days > MAX_CANDLE_AGE_DAYS:
+                    is_stale = True
             except Exception:
                 exchange_ts = None
+                is_stale = True
 
-        is_live_price = (data_source in ("GROWW", "GROWW_API", "NSE_LIVE", "LIVE_FEED"))
+        # Reject suspicious flat/placeholder prices (e.g. identical Close across last 5 bars)
+        try:
+            recent_closes = df["Close"].dropna().tail(5)
+            if len(recent_closes) >= 5 and recent_closes.nunique() == 1:
+                is_stale = True
+        except Exception:
+            pass
+
+        if is_stale:
+            return {
+                "symbol": clean_sym,
+                "company_name": company_name,
+                "sector": sector,
+                "market_cap_category": cap_cat,
+                "status": "DATA_UNAVAILABLE",
+                "error": f"Market data for {clean_sym} is stale or flat-lined (last bar: {exchange_ts}).",
+                "current_price": None,
+                "market_price": None,
+                "data_quality": "STALE_DATA",
+                "is_live_price": False,
+                "is_stale": True,
+                "exchange_timestamp": exchange_ts,
+                "retrieved_at_utc": now_iso,
+                "data_source": data_source,
+            }
+
+        is_live_price = data_source in VERIFIED_LIVE_SOURCES
         data_quality = "LIVE_REALTIME" if is_live_price else "DELAYED_RESEARCH_ONLY"
+        market_open, session_reason = is_nse_market_open()
 
         # 4. Fundamental Analysis & News
         fundamentals, news_events = self._analyze_fundamentals_and_news(clean_sym, custom_info)
@@ -131,9 +194,11 @@ class StockResearchEngine:
             "market_price": technicals["current_price"],
             "price_timestamp_utc": now_iso,
             "exchange_timestamp": exchange_ts,
+            "exchange_session_status": "OPEN" if market_open else f"MARKET_CLOSED ({session_reason})",
             "price_source": data_source,
             "data_quality": data_quality,
             "is_live_price": is_live_price,
+            "is_stale": False,
             "composite_score": composite_score,
             "technical_analysis": technicals,
             "fundamental_analysis": fundamentals,
