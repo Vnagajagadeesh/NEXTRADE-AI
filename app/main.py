@@ -20,7 +20,7 @@ if sys.platform == "win32":
         pass
 
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
@@ -80,6 +80,8 @@ async def lifespan(app: FastAPI):
     logger.info("Shutting down NEXTRADE AI server.")
 
 
+_expose_docs = settings.ENVIRONMENT.strip().lower() != "production"
+
 app = FastAPI(
     title=settings.APP_NAME,
     version=settings.APP_VERSION,
@@ -88,8 +90,9 @@ app = FastAPI(
         "**SAFETY NOTICE**: Real trading mode with strict safety locks. Live order placement requires explicit authorization."
     ),
     lifespan=lifespan,
-    docs_url="/docs",
-    redoc_url="/redoc",
+    docs_url="/docs" if _expose_docs else None,
+    redoc_url="/redoc" if _expose_docs else None,
+    openapi_url="/openapi.json" if _expose_docs else None,
 )
 
 # CORS Middleware
@@ -97,9 +100,21 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.allowed_origins_list,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-API-Key"],
 )
+
+
+@app.middleware("http")
+async def security_headers_middleware(request: Request, call_next):
+    """Attach baseline HTTP security headers and prevent caching of API responses."""
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    if request.url.path.startswith(settings.API_V1_PREFIX):
+        response.headers["Cache-Control"] = "no-store"
+    return response
 
 # Mount API v1 router
 app.include_router(api_router, prefix=settings.API_V1_PREFIX)
