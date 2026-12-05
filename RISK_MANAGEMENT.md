@@ -17,7 +17,7 @@ The NEXTRADE AI Risk Management Engine enforces pre-trade boundaries on all simu
 |---|---|---|
 | **Brokerage** | ₹0.00 (or flat ₹20) | Both Buy & Sell |
 | **STT (Securities Transaction Tax)** | 0.10% on turnover | Both Buy & Sell (Delivery) |
-| **Exchange Turnover Fee (NSE)** | 0.00297% on turnover | Both Buy & Sell |
+| **Exchange Turnover Fee (NSE)** | 0.00307% on turnover | Both Buy & Sell |
 | **SEBI Turnover Charges** | ₹10 / crore (0.0001%) | Both Buy & Sell |
 | **Stamp Duty** | 0.015% on turnover | BUY only |
 | **GST** | 18% on (Brokerage + Exchange + SEBI) | Both Buy & Sell |

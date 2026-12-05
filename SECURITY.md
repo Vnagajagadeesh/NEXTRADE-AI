@@ -5,9 +5,9 @@
 NEXTRADE AI is engineered with defense-in-depth safety boundaries:
 
 1. **Non-Negotiable Live Execution Lock**:
-   - `LIVE_TRADING_ENABLED=false` and `PAPER_TRADING_ENABLED=false` are hardcoded defaults validated at startup in `app/config.py`.
-   - The platform contains zero order submission, modification, or cancellation functions for the Groww broker API.
-   - All equity orders must be manually keyed by the user into the official Groww mobile app or website.
+   - `LIVE_TRADING_ENABLED=false` and `PAPER_TRADING_ENABLED=false` are hardcoded defaults validated at startup in `app/config.py` (setting `LIVE_TRADING_ENABLED=true` raises `RuntimeError` at import time).
+   - While `/api/v1/broker/groww/order/execute` exists as a guarded endpoint in `app/api/v1/broker.py`, it is hard-blocked by `LIVE_TRADING_ENABLED=false` (`EXECUTION_BLOCKED_SAFETY_LOCK`), requires explicit `CONFIRM_BUY_NSE_CNC_LIMIT` confirmation, and enforces a strict ₹500.00 maximum debit cap.
+   - All equity orders are intended to be manually keyed by the user into the official Groww mobile app or website.
 
 2. **Read-Only Broker Credentials**:
    - Groww API credentials (`GROWW_API_KEY`, `GROWW_API_SECRET`) are utilized exclusively for reading verified cash balances and demat holdings.

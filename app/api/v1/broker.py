@@ -8,8 +8,8 @@ Exposes secure, read-only endpoints to interact with Groww broker API:
 - Current positions inspection
 
 SAFETY ENFORCEMENT:
-- Zero order endpoints exist.
-- No ability to place, cancel, or modify orders.
+- Live execution is hard-blocked at runtime (`LIVE_TRADING_ENABLED=False` raises `RuntimeError` if enabled in `app/config.py`).
+- Order preview, pre-submission guard, and guarded `/order/execute` enforce `EXECUTION_BLOCKED_SAFETY_LOCK`, explicit `CONFIRM_BUY_NSE_CNC_LIMIT` confirmation, and a ₹500.00 capital cap.
 - No credential leakage in responses or logs.
 """
 

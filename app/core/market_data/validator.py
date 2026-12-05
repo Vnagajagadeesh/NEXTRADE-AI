@@ -14,7 +14,7 @@ Ensures data integrity for quantitative analysis, screening, and ML inference:
 """
 
 import datetime
-from typing import Dict, Any, Tuple
+from typing import Dict, Any, Optional, Tuple
 import pandas as pd
 import numpy as np
 
@@ -30,6 +30,7 @@ class MarketDataValidator:
         df: pd.DataFrame,
         symbol: str = "UNKNOWN",
         max_stale_days: int = 5,
+        reference_time: Optional[datetime.datetime] = None,
     ) -> Tuple[pd.DataFrame, Dict[str, Any]]:
         """Clean raw OHLCV DataFrame, enforcing strict mathematical and temporal integrity.
 
@@ -194,7 +195,9 @@ class MarketDataValidator:
         # 8. Stale Data Detection
         last_timestamp = clean_df.index[-1]
         audit["last_bar_timestamp"] = str(last_timestamp)
-        now = datetime.datetime.now(datetime.timezone.utc)
+        now = reference_time if reference_time is not None else datetime.datetime.now(datetime.timezone.utc)
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=datetime.timezone.utc)
         if hasattr(last_timestamp, "tzinfo") and last_timestamp.tzinfo is not None:
             last_dt_utc = last_timestamp.astimezone(datetime.timezone.utc)
         else:

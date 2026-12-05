@@ -3,8 +3,9 @@
 Exposes REST endpoints for inspecting Telegram assistant status and pausing/resuming notifications.
 """
 
+import hmac
 from typing import Dict, Any, Optional
-from fastapi import APIRouter, HTTPException, Header, Request, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, Header, Request, BackgroundTasks
 from pydantic import BaseModel
 
 from app.config import settings
@@ -44,7 +45,19 @@ def get_telegram_status():
     )
 
 
-@router.post("/pause")
+def _verify_admin_token(x_admin_token: Optional[str] = Header(None)):
+    """Require configured secret for mutating Telegram control endpoints."""
+    expected = settings.TELEGRAM_WEBHOOK_SECRET
+    if not expected:
+        raise HTTPException(
+            status_code=503,
+            detail="TELEGRAM_WEBHOOK_SECRET is not configured; control endpoint disabled.",
+        )
+    if not x_admin_token or not hmac.compare_digest(x_admin_token, expected):
+        raise HTTPException(status_code=403, detail="Invalid or missing admin token.")
+
+
+@router.post("/pause", dependencies=[Depends(_verify_admin_token)])
 def pause_notifications():
     """Pause non-critical routine Telegram notifications."""
     success = dedup.set_paused(True)
@@ -53,7 +66,7 @@ def pause_notifications():
     return {"status": "PAUSED", "message": "Non-critical notifications paused."}
 
 
-@router.post("/resume")
+@router.post("/resume", dependencies=[Depends(_verify_admin_token)])
 def resume_notifications():
     """Resume routine Telegram notifications."""
     success = dedup.set_paused(False)
@@ -69,10 +82,16 @@ async def telegram_webhook(
     x_telegram_bot_api_secret_token: Optional[str] = Header(None),
 ):
     """Receive incoming webhook updates from Telegram server."""
-    # 1. Validate secret token if configured
-    if settings.TELEGRAM_WEBHOOK_SECRET:
-        if x_telegram_bot_api_secret_token != settings.TELEGRAM_WEBHOOK_SECRET:
-            raise HTTPException(status_code=403, detail="Invalid Telegram webhook secret token.")
+    # 1. Fail-closed secret token validation
+    if not settings.TELEGRAM_WEBHOOK_SECRET:
+        raise HTTPException(
+            status_code=503,
+            detail="TELEGRAM_WEBHOOK_SECRET is not configured; webhook endpoint disabled.",
+        )
+    if not x_telegram_bot_api_secret_token or not hmac.compare_digest(
+        x_telegram_bot_api_secret_token, settings.TELEGRAM_WEBHOOK_SECRET
+    ):
+        raise HTTPException(status_code=403, detail="Invalid Telegram webhook secret token.")
 
     # 2. Parse update payload
     try:
@@ -90,7 +109,7 @@ async def telegram_webhook(
     return {"ok": True}
 
 
-@router.post("/webhook/set")
+@router.post("/webhook/set", dependencies=[Depends(_verify_admin_token)])
 async def set_telegram_webhook(webhook_url: Optional[str] = None):
     """Set the Telegram webhook URL."""
     target_url = webhook_url or settings.TELEGRAM_WEBHOOK_URL
@@ -101,7 +120,7 @@ async def set_telegram_webhook(webhook_url: Optional[str] = None):
     return res
 
 
-@router.post("/webhook/delete")
+@router.post("/webhook/delete", dependencies=[Depends(_verify_admin_token)])
 async def delete_telegram_webhook():
     """Delete Telegram webhook and revert to polling."""
     res = await client.delete_webhook()

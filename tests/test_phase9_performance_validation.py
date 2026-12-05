@@ -242,26 +242,19 @@ def test_purged_walk_forward_prevents_label_leakage():
 
 # ── 4. Safety & Database Preservation Tests ────────────────────────────────────
 
-def test_performance_audit_preserves_primary_database():
-    """Verify that backtesting and strategy validation runs leave the primary database pristine."""
-    conn = sqlite3.connect("data/paper_trading.db")
-    cursor = conn.cursor()
-    try:
-        # Check portfolio balances
-        cursor.execute("SELECT initial_capital, cash_balance FROM portfolios LIMIT 1")
-        row = cursor.fetchone()
-        assert row is not None
-        assert row[0] == 1000.0
-        assert row[1] == 643.56
+def test_performance_audit_preserves_primary_database(isolated_paper_db):
+    """Verify that backtesting and strategy validation runs leave the paper database pristine."""
+    from app.models.portfolio import Portfolio, Position
+    from app.models.order import Order
+    from app.models.trade import Trade
+    from app.models.observation import DailyObservationSnapshot
 
-        # Check records
-        cursor.execute("SELECT count(*) FROM orders")
-        assert cursor.fetchone()[0] == 2
-        cursor.execute("SELECT count(*) FROM trades")
-        assert cursor.fetchone()[0] == 2
-        cursor.execute("SELECT count(*) FROM positions")
-        assert cursor.fetchone()[0] == 1
-        cursor.execute("SELECT count(*) FROM daily_observation_snapshots")
-        assert cursor.fetchone()[0] == 0
-    finally:
-        conn.close()
+    portfolio = isolated_paper_db.query(Portfolio).first()
+    assert portfolio is not None
+    assert portfolio.initial_capital == 1000.0
+    assert portfolio.cash_balance == 643.56
+
+    assert isolated_paper_db.query(Order).count() == 2
+    assert isolated_paper_db.query(Trade).count() == 2
+    assert isolated_paper_db.query(Position).count() == 1
+    assert isolated_paper_db.query(DailyObservationSnapshot).count() == 0

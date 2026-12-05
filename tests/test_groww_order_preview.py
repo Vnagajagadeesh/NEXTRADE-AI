@@ -358,21 +358,17 @@ def test_dashboard_client_preview_methods():
 # 7. Safety Flags & Database Invariance Audit
 # =========================================================================
 
-def test_safety_flags_and_database_invariance(db):
+def test_safety_flags_and_database_invariance(isolated_paper_db):
     """Ensure order preview never touches paper trading database or live trading state."""
     assert settings.LIVE_TRADING_ENABLED is False
 
-    db_session = SessionLocal()
-    try:
-        portfolio = db_session.query(Portfolio).first()
-        assert portfolio.initial_capital == 1000.0
-        assert portfolio.cash_balance == 643.56
+    portfolio = isolated_paper_db.query(Portfolio).first()
+    assert portfolio.initial_capital == 1000.0
+    assert portfolio.cash_balance == 643.56
 
-        assert db_session.query(Order).count() == 2
-        assert db_session.query(Trade).count() == 2
-        assert db_session.query(Position).count() == 1
-    finally:
-        db_session.close()
+    assert isolated_paper_db.query(Order).count() == 2
+    assert isolated_paper_db.query(Trade).count() == 2
+    assert isolated_paper_db.query(Position).count() == 1
 
 
 # =========================================================================

@@ -162,28 +162,21 @@ def test_out_of_sample_warm_up_evaluates_all_holdout_bars():
     assert len(res_oos.equity_curve) == expected_oos_bars
 
 
-def test_primary_database_remains_unmutated_in_phase10_2():
-    """Verify primary database records are completely intact with zero mutation."""
-    db_path = "data/paper_trading.db"
-    assert os.path.exists(db_path)
+def test_primary_database_remains_unmutated_in_phase10_2(isolated_paper_db):
+    """Verify paper database records are completely intact with zero mutation."""
+    from app.models.portfolio import Portfolio, Position
+    from app.models.order import Order
+    from app.models.trade import Trade
+    from app.models.observation import DailyObservationSnapshot
 
-    conn = sqlite3.connect(db_path)
-    cur = conn.cursor()
+    portfolio = isolated_paper_db.query(Portfolio).filter(Portfolio.id == 1).first()
+    order_count = isolated_paper_db.query(Order).count()
+    trade_count = isolated_paper_db.query(Trade).count()
+    pos_count = isolated_paper_db.query(Position).filter(Position.quantity > 0).count()
+    snapshot_count = isolated_paper_db.query(DailyObservationSnapshot).count()
 
-    cur.execute("SELECT initial_capital, cash_balance FROM portfolios WHERE id = 1")
-    portfolio = cur.fetchone()
-    cur.execute("SELECT count(*) FROM orders")
-    order_count = cur.fetchone()[0]
-    cur.execute("SELECT count(*) FROM trades")
-    trade_count = cur.fetchone()[0]
-    cur.execute("SELECT count(*) FROM positions WHERE quantity > 0")
-    pos_count = cur.fetchone()[0]
-    cur.execute("SELECT count(*) FROM daily_observation_snapshots")
-    snapshot_count = cur.fetchone()[0]
-    conn.close()
-
-    assert portfolio[0] == 1000.0
-    assert abs(portfolio[1] - 643.56) < 1e-4
+    assert portfolio.initial_capital == 1000.0
+    assert abs(portfolio.cash_balance - 643.56) < 1e-4
     assert order_count == 2
     assert trade_count == 2
     assert pos_count == 1

@@ -346,18 +346,14 @@ def test_dashboard_client_monitor_methods():
 # 6. Safety & Primary Database Invariance Tests
 # =========================================================================
 
-def test_monitor_never_places_orders_and_preserves_database(db):
+def test_monitor_never_places_orders_and_preserves_database(isolated_paper_db):
     """Ensure market monitoring operations cause zero mutations to orders or portfolio."""
     assert settings.LIVE_TRADING_ENABLED is False
 
-    db_session = SessionLocal()
-    try:
-        portfolio = db_session.query(Portfolio).first()
-        assert portfolio.initial_capital == 1000.0
-        assert portfolio.cash_balance == 643.56
+    portfolio = isolated_paper_db.query(Portfolio).first()
+    assert portfolio.initial_capital == 1000.0
+    assert portfolio.cash_balance == 643.56
 
-        assert db_session.query(Order).count() == 2
-        assert db_session.query(Trade).count() == 2
-        assert db_session.query(Position).count() == 1
-    finally:
-        db_session.close()
+    assert isolated_paper_db.query(Order).count() == 2
+    assert isolated_paper_db.query(Trade).count() == 2
+    assert isolated_paper_db.query(Position).count() == 1

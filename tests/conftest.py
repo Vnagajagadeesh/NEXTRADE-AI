@@ -50,6 +50,91 @@ def db():
     connection.close()
 
 
+@pytest.fixture()
+def isolated_paper_db(db):
+    """
+    Seed an isolated in-memory paper-trading baseline for database-invariance tests.
+    Replaces direct disk access to data/paper_trading.db so tests pass in clean environments.
+    """
+    from app.models.portfolio import Portfolio, Position
+    from app.models.order import Order, OrderSide, OrderType, OrderStatus
+    from app.models.trade import Trade
+
+    portfolio = Portfolio(
+        id=1,
+        name="Primary Paper Portfolio",
+        initial_capital=1000.0,
+        cash_balance=643.56,
+        currency="INR",
+        is_paper=True,
+    )
+    db.add(portfolio)
+    db.flush()
+
+    order1 = Order(
+        order_id="ORD-BASE-001",
+        portfolio_id=portfolio.id,
+        symbol="RELIANCE.NS",
+        side=OrderSide.BUY,
+        order_type=OrderType.MARKET,
+        quantity=1,
+        price=350.0,
+        execution_price=350.0,
+        status=OrderStatus.FILLED,
+        is_paper=True,
+    )
+    order2 = Order(
+        order_id="ORD-BASE-002",
+        portfolio_id=portfolio.id,
+        symbol="TCS.NS",
+        side=OrderSide.BUY,
+        order_type=OrderType.LIMIT,
+        quantity=1,
+        price=350.0,
+        execution_price=0.0,
+        status=OrderStatus.CANCELLED,
+        is_paper=True,
+    )
+    db.add_all([order1, order2])
+    db.flush()
+
+    trade1 = Trade(
+        trade_id="TRD-BASE-001",
+        order_id=order1.id,
+        portfolio_id=portfolio.id,
+        symbol="RELIANCE.NS",
+        side=OrderSide.BUY,
+        quantity=1,
+        price=350.0,
+        gross_amount=350.0,
+        net_amount=356.44,
+        is_paper=True,
+    )
+    trade2 = Trade(
+        trade_id="TRD-BASE-002",
+        order_id=order2.id,
+        portfolio_id=portfolio.id,
+        symbol="TCS.NS",
+        side=OrderSide.BUY,
+        quantity=0,
+        price=0.0,
+        gross_amount=0.0,
+        net_amount=0.0,
+        is_paper=True,
+    )
+    pos1 = Position(
+        portfolio_id=portfolio.id,
+        symbol="TATASTEEL.NS",
+        exchange="NSE",
+        quantity=2,
+        average_price=178.0,
+        current_price=178.0,
+    )
+    db.add_all([trade1, trade2, pos1])
+    db.flush()
+    yield db
+
+
 @pytest.fixture(autouse=True)
 def mock_market_provider():
     """

@@ -41,6 +41,12 @@ class SignalGenerator:
         if hist.empty or len(hist) < 20:
             raise ValueError(f"Insufficient market data for {symbol} to generate signals.")
 
+        attrs = getattr(hist, "attrs", {}) or {}
+        if attrs.get("is_synthetic_fallback") is True or attrs.get("data_source") == "SYNTHETIC_FALLBACK":
+            raise ValueError(
+                f"Synthetic fallback data active for {symbol}; refusing to generate actionable trading signals."
+            )
+
         indicators = TechnicalIndicators.compute_all_indicators(hist, symbol=symbol)
         latest_price = indicators["latest_close"]
         rsi = indicators["rsi_14"]

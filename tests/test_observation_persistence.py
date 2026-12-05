@@ -191,25 +191,11 @@ def test_querying_never_auto_increments_observation_days():
                 pass
 
 
-def test_primary_database_remains_pristine():
-    """Asserts that primary production database data/paper_trading.db has 0 snapshots and intact portfolio."""
-    primary_db_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "paper_trading.db")
-    if not os.path.exists(primary_db_path):
-        pytest.skip("Primary database file not yet created.")
+def test_primary_database_remains_pristine(isolated_paper_db):
+    """Asserts that isolated paper database has 0 snapshots and intact portfolio."""
+    snapshot_count = isolated_paper_db.query(DailyObservationSnapshot).count()
+    assert snapshot_count == 0, f"Expected 0 snapshots in primary DB, found {snapshot_count}"
 
-    engine = create_engine(f"sqlite:///{primary_db_path}")
-    SessionMaker = sessionmaker(bind=engine)
-    db = SessionMaker()
-
-    try:
-        # Snapshots MUST be 0 prior to official observation start
-        snapshot_count = db.query(DailyObservationSnapshot).count()
-        assert snapshot_count == 0, f"Expected 0 snapshots in primary DB, found {snapshot_count}"
-
-        # Portfolio MUST exist with positive cash
-        portfolio = db.query(Portfolio).first()
-        assert portfolio is not None
-        assert portfolio.cash_balance > 0.0
-    finally:
-        db.close()
-        engine.dispose()
+    portfolio = isolated_paper_db.query(Portfolio).first()
+    assert portfolio is not None
+    assert portfolio.cash_balance > 0.0

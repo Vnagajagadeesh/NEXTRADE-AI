@@ -517,28 +517,24 @@ def test_safety_flags_remain_strictly_enforced():
     assert AutomatedPaperTrader._dry_run is True
 
 
-def test_primary_paper_database_unmutated_by_broker_integration(db):
+def test_primary_paper_database_unmutated_by_broker_integration(isolated_paper_db):
     """Paper trading portfolio in SQLite is 100% invariant."""
-    db_session = SessionLocal()
-    try:
-        portfolio = db_session.query(Portfolio).first()
-        assert portfolio is not None
-        assert portfolio.initial_capital == 1000.0
-        assert portfolio.cash_balance == 643.56
+    portfolio = isolated_paper_db.query(Portfolio).first()
+    assert portfolio is not None
+    assert portfolio.initial_capital == 1000.0
+    assert portfolio.cash_balance == 643.56
 
-        order_count = db_session.query(Order).count()
-        assert order_count == 2
+    order_count = isolated_paper_db.query(Order).count()
+    assert order_count == 2
 
-        trade_count = db_session.query(Trade).count()
-        assert trade_count == 2
+    trade_count = isolated_paper_db.query(Trade).count()
+    assert trade_count == 2
 
-        positions = db_session.query(Position).all()
-        assert len(positions) == 1
-        assert positions[0].symbol == "TATASTEEL.NS"
-        assert positions[0].quantity == 2
-        assert positions[0].average_price == 178.0
-    finally:
-        db_session.close()
+    positions = isolated_paper_db.query(Position).all()
+    assert len(positions) == 1
+    assert positions[0].symbol == "TATASTEEL.NS"
+    assert positions[0].quantity == 2
+    assert positions[0].average_price == 178.0
 
 
 # =========================================================================

@@ -165,7 +165,12 @@ class ObservationFramework:
                 symbols_audited[sym] = {"grade": "REJECTED_FOR_OBSERVATION", "reasons": ["No data"]}
                 continue
 
-            clean_df, audit = MarketDataValidator.clean_and_validate_ohlcv(df, symbol=sym)
+            eod_ref_time = datetime(
+                target_date.year, target_date.month, target_date.day, 23, 59, 59, tzinfo=timezone.utc
+            )
+            clean_df, audit = MarketDataValidator.clean_and_validate_ohlcv(
+                df, symbol=sym, reference_time=eod_ref_time
+            )
             sym_grade = audit.get("data_quality_grade", "REJECTED_FOR_OBSERVATION")
             symbols_audited[sym] = audit
             clean_dfs[sym] = clean_df
